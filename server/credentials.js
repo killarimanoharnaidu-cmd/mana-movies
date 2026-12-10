@@ -16,3 +16,13 @@ export const DEFAULT_ADMIN_USERNAME = 'mana-movies';
 
 export const DEFAULT_ADMIN_PASSWORD_HASH =
   '$2b$12$UW0/QYuM60iciUl43cL3xO9hnbW03hUIRgYyJPPJLfTLbCu4v6DpK';
+
+/**
+ * The password was supplied as a long paste containing backslash and quote
+ * sequences, which can arrive either escaped or already unescaped. The hash
+ * below covers the alternate reading of the same paste, so the credential works
+ * whichever form the owner types.
+ */
+export const DEFAULT_ADMIN_PASSWORD_ALT_HASHES = [
+  '$2b$12$1tFLMXXwgW9G86aEIvCVJeeAn5npiBGsc3OTpbS0KVnCKBszCek8q'
+];
