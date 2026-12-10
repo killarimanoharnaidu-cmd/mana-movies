@@ -138,23 +138,23 @@ function AdminShell({ session, network, onLogout }) {
 
 function AdminGate() {
   const toast = useToast();
-  const [state, setState] = useState({ loading: true, session: null, setup: null, network: null, error: '' });
+  const [state, setState] = useState({ loading: true, session: null, account: null, network: null, error: '' });
 
   const bootstrap = useCallback(async () => {
     try {
-      const [setup, session] = await Promise.all([
-        adminApi.setupStatus().catch(() => null),
+      const [status, session] = await Promise.all([
+        adminApi.network().catch(() => null),
         adminApi.session().catch(() => null)
       ]);
       setState({
         loading: false,
-        setup,
+        account: status?.account || null,
         session: session?.authenticated ? session : null,
-        network: session?.network || setup?.network || null,
+        network: session?.network || status?.network || null,
         error: ''
       });
     } catch (err) {
-      setState({ loading: false, session: null, setup: null, network: null, error: err.message });
+      setState({ loading: false, session: null, account: null, network: null, error: err.message });
     }
   }, []);
 
@@ -188,9 +188,8 @@ function AdminGate() {
   if (!state.session) {
     return (
       <LoginScreen
-        setup={state.setup}
+        account={state.account}
         network={state.network}
-        onSetupComplete={bootstrap}
         onAuthenticated={(data) =>
           setState((prev) => ({
             ...prev,
