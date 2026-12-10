@@ -32,6 +32,11 @@ function digest(password) {
   return crypto.createHash('sha256').update(String(password), 'utf8').digest('base64');
 }
 
+/** Stable hex digest used to store session tokens without keeping the raw value. */
+function sha256(value) {
+  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
+}
+
 export function hashPassword(password) {
   return bcrypt.hashSync(digest(password), BCRYPT_ROUNDS);
 }
