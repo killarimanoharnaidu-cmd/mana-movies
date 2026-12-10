@@ -1,13 +1,7 @@
-import Database from 'better-sqlite3';
-import { DB_FILE } from './config.js';
+import { exec, run, get, all } from './sqlite.js';
 
-/** Real SQLite database (file backed, WAL mode) for the whole platform. */
-const db = new Database(DB_FILE);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-db.pragma('busy_timeout = 5000');
-
-db.exec(`
+/** Real SQLite database (file backed) for the whole platform. */
+exec(`
 CREATE TABLE IF NOT EXISTS admins (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   username      TEXT NOT NULL UNIQUE,
@@ -99,15 +93,20 @@ export function buildSearchBlob(movie) {
 const nowIso = () => new Date().toISOString();
 
 export function audit(actor, action, detail, ip) {
-  db.prepare(
-    'INSERT INTO audit_log (actor, action, detail, ip, ts) VALUES (?, ?, ?, ?, ?)'
-  ).run(actor || null, action, detail || null, ip || null, nowIso());
+  run('INSERT INTO audit_log (actor, action, detail, ip, ts) VALUES (?, ?, ?, ?, ?)', [
+    actor || null,
+    action,
+    detail || null,
+    ip || null,
+    nowIso()
+  ]);
 }
 
 export function recentAudit(limit = 8) {
-  return db
-    .prepare('SELECT id, actor, action, detail, ts FROM audit_log ORDER BY id DESC LIMIT ?')
-    .all(limit);
+  return all(
+    'SELECT id, actor, action, detail, ts FROM audit_log ORDER BY id DESC LIMIT ?',
+    [limit]
+  );
 }
 
 /* ------------------------------------------------------------------ *
@@ -153,4 +152,5 @@ export function toAdminMovie(row) {
   };
 }
 
-export default db;
+export { exec, run, get, all };
+export default { exec, run, get, all };
