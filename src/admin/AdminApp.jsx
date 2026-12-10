@@ -52,7 +52,7 @@ function AdminShell({ session, network, onLogout }) {
       {open ? <div className="admin-backdrop" onClick={() => setOpen(false)} role="presentation" /> : null}
       <aside className={`admin-sidebar${open ? ' open' : ''}`}>
         <Link to="/admin" className="admin-brand">
-          <Logo compact />
+          <Logo compact markOnly asLink={false} />
           <div>
             <div className="admin-brand-name">Mana Movies</div>
             <div className="admin-brand-tag">Admin control room</div>
@@ -177,7 +177,7 @@ function AdminGate() {
       <div className="auth-wrap">
         <div className="auth-card">
           <div className="auth-brand">
-            <Logo compact />
+            <Logo compact asLink={false} />
           </div>
           <p className="auth-sub">Checking administrator session…</p>
         </div>
