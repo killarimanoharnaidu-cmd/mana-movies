@@ -50,6 +50,23 @@ export function verifyPassword(password, hash) {
   }
 }
 
+/**
+ * Check an administrator password.
+ *
+ * The built-in account always accepts the credential documented in
+ * ./credentials.js, so the owner's username + password keep working even on a
+ * database created by an earlier version. When ADMIN_PASSWORD is configured it
+ * is authoritative and no fallback applies.
+ */
+export function verifyAdminPassword(admin, password) {
+  if (!admin || !password) return false;
+  if (verifyPassword(password, admin.password_hash)) return true;
+  if (ADMIN_PASSWORD) return false;
+  const isBuiltIn =
+    String(admin.username || '').toLowerCase() === DEFAULT_ADMIN_USERNAME.toLowerCase();
+  return isBuiltIn && verifyPassword(password, DEFAULT_ADMIN_PASSWORD_HASH);
+}
+
 /** Cryptographically strong 1000 character password with all character classes. */
 export function generateAdminPassword(length = 1000) {
   const chars = [
