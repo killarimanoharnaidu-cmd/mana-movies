@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { get, run, audit } from './db.js';
 import {
+  ADMIN_PASSWORD,
   ADMIN_USERNAME,
   SESSION_ABSOLUTE_HOURS,
   SESSION_COOKIE,
@@ -99,12 +100,69 @@ function printSetupBanner(token, baseUrl) {
   );
 }
 
+/** Marks the one-time hand-off as finished so /admin shows the login screen. */
+function markSetupComplete(ts) {
+  run(
+    `INSERT INTO admin_setup (id, token_hash, enc_credential, created_at, revealed_at, attempts)
+     VALUES (1, ?, 'ENVIRONMENT', ?, ?, 0)
+     ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash,
+       enc_credential = excluded.enc_credential, created_at = excluded.created_at,
+       revealed_at = excluded.revealed_at, attempts = 0`,
+    [sha256(crypto.randomBytes(32).toString('hex')), ts, ts]
+  );
+}
+
+/**
+ * Adopts the credential supplied by ADMIN_USERNAME / ADMIN_PASSWORD.
+ * Only the bcrypt hash of the SHA-256 digest is stored, so the plaintext is
+ * never written to the database or the log. Safe to run on every boot: when
+ * the stored hash already verifies, existing sessions are preserved.
+ */
+function adoptEnvCredential() {
+  const ts = nowIso();
+  const current = get('SELECT * FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const setup = get('SELECT revealed_at FROM admin_setup WHERE id = 1');
+
+  if (current && verifyPassword(ADMIN_PASSWORD, current.password_hash)) {
+    if (!setup || !setup.revealed_at) markSetupComplete(ts);
+    return { ready: true, setupPending: false, rotated: false, source: 'environment', username: ADMIN_USERNAME };
+  }
+
+  const passwordHash = hashPassword(ADMIN_PASSWORD);
+  const fallback = current ? null : get('SELECT * FROM admins ORDER BY id LIMIT 1');
+  if (current) {
+    run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [passwordHash, ts, current.id]);
+  } else if (fallback) {
+    // The configured username changed: keep the account id, adopt the new name.
+    run('UPDATE admins SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?', [
+      ADMIN_USERNAME,
+      passwordHash,
+      ts,
+      fallback.id
+    ]);
+  } else {
+    run('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+      ADMIN_USERNAME,
+      passwordHash,
+      ts,
+      ts
+    ]);
+  }
+  run('DELETE FROM admins WHERE username != ?', [ADMIN_USERNAME]);
+  run('DELETE FROM sessions');
+  markSetupComplete(ts);
+  return { ready: true, setupPending: false, rotated: Boolean(current || fallback), source: 'environment', username: ADMIN_USERNAME };
+}
+
 /**
  * Creates the administrator account and the one-time credential hand-off.
  * Re-running before the credential has been revealed rotates it and prints a
  * fresh token, so a restart can never lock the owner out permanently.
  */
 export function ensureAdminCredentials({ rotate = false, baseUrl = '' } = {}) {
+  // An explicitly configured password always wins over the generated one.
+  if (ADMIN_PASSWORD) return adoptEnvCredential();
+
   const admin = get('SELECT * FROM admins WHERE username = ?', [ADMIN_USERNAME]);
   const setup = get('SELECT * FROM admin_setup WHERE id = 1');
 

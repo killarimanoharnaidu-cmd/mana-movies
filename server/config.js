@@ -40,4 +40,12 @@ export const ADMIN_IP_ALLOWLIST = process.env.ADMIN_IP_ALLOWLIST || '';
 export const POSTER_MAX_BYTES = 5 * 1024 * 1024;
 export const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 
+/**
+ * Optional fixed administrator password supplied through the environment.
+ * When present it replaces the generated one-time credential: only its bcrypt
+ * hash is stored, and it survives redeploys because the environment is
+ * re-applied on every boot.
+ */
+export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+
 fs.mkdirSync(POSTER_DIR, { recursive: true });
