@@ -306,21 +306,22 @@ async function main() {
   try {
     await waitForHealth(envPort);
     const managedBase = base(envPort);
-    const managedStatus = await (await fetch(`${managedBase}/api/admin/setup/status`)).json();
-    assert.equal(managedStatus.setupRequired, false, 'no one-time setup when ADMIN_PASSWORD is set');
-    assert.equal(managedStatus.completed, true);
+    const managedStatus = await (await fetch(`${managedBase}/api/admin/network`)).json();
+    assert.equal(managedStatus.account.accountExists, true, 'account exists when ADMIN_PASSWORD is set');
+    assert.equal(managedStatus.account.username, envUser, 'configured username is reported');
+    assert.equal(managedStatus.account.managedByEnvironment, true, 'environment management is reported');
 
     const wrongLogin = await fetch(`${managedBase}/api/admin/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: 'definitely-not-the-password' })
+      body: JSON.stringify({ username: envUser, password: 'definitely-not-the-password' })
     });
     assert.equal(wrongLogin.status, 401, 'wrong password is still rejected');
 
     const rightLogin = await fetch(`${managedBase}/api/admin/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: envPassword })
+      body: JSON.stringify({ username: envUser, password: envPassword })
     });
     assert.equal(rightLogin.status, 200, `env credential login failed: ${await rightLogin.clone().text()}`);
     const rightBody = await rightLogin.json();
