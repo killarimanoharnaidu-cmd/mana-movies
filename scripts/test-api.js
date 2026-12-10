@@ -27,7 +27,7 @@ const ok = (label) => {
   console.log(`  ✓ ${label}`);
 };
 
-function boot({ port, allowlist = '' }) {
+function boot({ port, allowlist = '', env = {} }) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['server/index.js'], {
       env: {
@@ -36,7 +36,8 @@ function boot({ port, allowlist = '' }) {
         HOST: '127.0.0.1',
         DATA_DIR: dataDir,
         ADMIN_IP_ALLOWLIST: allowlist,
-        SESSION_IDLE_MINUTES: '30'
+        SESSION_IDLE_MINUTES: '30',
+        ...env
       },
       stdio: ['ignore', 'pipe', 'pipe']
     });
@@ -296,6 +297,48 @@ async function main() {
     ok('VPN allowlist blocks admin routes while the public site stays open');
   } finally {
     guarded.child.kill('SIGTERM');
+  }
+
+  /* ---------- environment-provided administrator credential ---------- */
+  const envPort = 3413;
+  const envUser = 'mana-movies';
+  const envPassword = `Env-Managed!Pass-2026-${'q7#Lz'.repeat(12)}`;
+  const managed = await boot({
+    port: envPort,
+    env: { ADMIN_USERNAME: envUser, ADMIN_PASSWORD: envPassword }
+  });
+  try {
+    await waitForHealth(envPort);
+    const managedBase = base(envPort);
+    const managedStatus = await (await fetch(`${managedBase}/api/admin/setup/status`)).json();
+    assert.equal(managedStatus.setupRequired, false, 'no one-time setup when ADMIN_PASSWORD is set');
+    assert.equal(managedStatus.completed, true);
+
+    const wrongLogin = await fetch(`${managedBase}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'definitely-not-the-password' })
+    });
+    assert.equal(wrongLogin.status, 401, 'wrong password is still rejected');
+
+    const rightLogin = await fetch(`${managedBase}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: envPassword })
+    });
+    assert.equal(rightLogin.status, 200, `env credential login failed: ${await rightLogin.clone().text()}`);
+    const rightBody = await rightLogin.json();
+    assert.equal(rightBody.admin.username, envUser, 'configured username is adopted');
+
+    const managedCookie = cookieFrom(rightLogin);
+    const settings = await (
+      await fetch(`${managedBase}/api/admin/settings`, { headers: { cookie: managedCookie } })
+    ).json();
+    assert.match(settings.security.credentialSource, /environment/);
+    assert.equal(settings.environment.credentialManagedByEnv, true);
+    ok('environment-provided credential (ADMIN_USERNAME/ADMIN_PASSWORD) drives the login');
+  } finally {
+    managed.child.kill('SIGTERM');
   }
 
   fs.rmSync(dataDir, { recursive: true, force: true });
