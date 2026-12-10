@@ -43,7 +43,7 @@ export default function PublicLayout() {
             ))}
           </nav>
           <div className="header-search">
-            <SearchBar id="header-search" placeholder="Search Telugu movies…" />
+            <SearchBar placeholder="Search Telugu movies…" />
           </div>
           <button
             type="button"
