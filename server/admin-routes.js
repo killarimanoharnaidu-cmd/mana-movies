@@ -17,7 +17,7 @@ import {
   sessionTokenFrom,
   setSessionCookie,
   clearSessionCookie,
-  verifyPassword
+  verifyAdminPassword
 } from './security.js';
 import { generateTotpSecret, otpauthUri, verifyTotp } from './totp.js';
 import { invalidatePublicCache } from './public-routes.js';
@@ -88,7 +88,7 @@ router.post('/login', (req, res) => {
     });
   }
 
-  if (!verifyPassword(password, admin.password_hash)) {
+  if (!verifyAdminPassword(admin, password)) {
     recordLoginAttempt(ip, 'password', false);
     audit(null, 'login_failed', 'Invalid administrator password', ip);
     const after = loginLockStatus(ip);
