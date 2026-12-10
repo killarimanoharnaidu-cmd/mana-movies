@@ -3,7 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { publicApi } from '../lib/api.js';
 import { SearchIcon } from './icons.jsx';
 
-export default function SearchBar({ initialValue = '', placeholder = 'Search movies, genres, languages…' }) {
+export default function SearchBar({
+  id = 'movie-search',
+  initialValue = '',
+  placeholder = 'Search movies, genres, languages…',
+}) {
   const [value, setValue] = useState(initialValue);
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -60,11 +64,11 @@ export default function SearchBar({ initialValue = '', placeholder = 'Search mov
     <div className="search" ref={wrapRef}>
       <form className="search-field" role="search" onSubmit={submit}>
         <SearchIcon aria-hidden="true" />
-        <label className="sr-only" htmlFor="movie-search">
+        <label className="sr-only" htmlFor={id}>
           Search movies
         </label>
         <input
-          id="movie-search"
+          id={id}
           type="search"
           value={value}
           autoComplete="off"
