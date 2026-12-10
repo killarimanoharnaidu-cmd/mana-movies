@@ -120,6 +120,11 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`Mana Movies listening on http://${HOST}:${PORT}`);
   console.log(`Public portal: /  |  Private admin portal: /admin  (cookie: ${SESSION_COOKIE})`);
   if (seedResult.seeded) console.log(`Seeded ${seedResult.seeded} sample movies.`);
+  if (credential.source === 'environment') {
+    console.log(
+      `Administrator credential managed by ADMIN_PASSWORD for user "${credential.username}" (bcrypt hash only; plaintext never stored).`
+    );
+  }
   if (credential.setupToken) {
     console.log('\n================ ADMINISTRATOR ONE-TIME SETUP ================');
     console.log(`Setup URL: ${credential.setupUrl || `/admin?setup=${credential.setupToken}`}`);

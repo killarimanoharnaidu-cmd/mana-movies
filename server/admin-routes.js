@@ -1,7 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { all, get, run, audit, buildSearchBlob, normalizeText, toAdminMovie, recentAudit } from './db.js';
-import { ADMIN_IP_ALLOWLIST, ADMIN_USERNAME, SESSION_ABSOLUTE_HOURS, SESSION_IDLE_MINUTES, YEARS } from './config.js';
+import { ADMIN_IP_ALLOWLIST, ADMIN_PASSWORD, ADMIN_USERNAME, SESSION_ABSOLUTE_HOURS, SESSION_IDLE_MINUTES, YEARS } from './config.js';
 import { clientIp, parseAllowlist } from './net.js';
 import { deletePoster, posterUpload, savePoster } from './upload.js';
 import {
@@ -549,6 +549,9 @@ router.get('/settings', requireAdmin, (req, res) => {
     security: {
       passwordHashing: 'bcrypt (cost 12) over SHA-256 digest',
       passwordLength: 1000,
+      credentialSource: ADMIN_PASSWORD
+        ? 'environment (ADMIN_USERNAME / ADMIN_PASSWORD)'
+        : 'one-time generated credential',
       sessionIdleMinutes: SESSION_IDLE_MINUTES,
       sessionAbsoluteHours: SESSION_ABSOLUTE_HOURS,
       rateLimit: '5 failed attempts / 15 minutes per IP',
@@ -565,7 +568,8 @@ router.get('/settings', requireAdmin, (req, res) => {
       publicSiteAccess: 'open (no VPN required)'
     },
     environment: {
-      vpnAllowlistRaw: ADMIN_IP_ALLOWLIST ? 'configured' : 'not configured'
+      vpnAllowlistRaw: ADMIN_IP_ALLOWLIST ? 'configured' : 'not configured',
+      credentialManagedByEnv: Boolean(ADMIN_PASSWORD)
     }
   });
 });
