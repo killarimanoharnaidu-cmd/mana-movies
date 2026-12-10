@@ -13,6 +13,7 @@ import {
   GridIcon,
   FilmIcon,
   PlusIcon,
+  UploadIcon,
   TrashIcon,
   SettingsIcon,
   LogoutIcon,
@@ -57,6 +58,12 @@ function AdminShell({ session, network, onLogout }) {
             <div className="admin-brand-tag">Admin control room</div>
           </div>
         </Link>
+
+        <div className="admin-sidebar-upload">
+          <Link to="/admin/movies/new" className="btn btn-primary btn-block">
+            <UploadIcon width="16" height="16" /> Upload movie
+          </Link>
+        </div>
 
         <nav className="admin-nav" aria-label="Admin navigation">
           <div className="admin-nav-label">Catalogue</div>
@@ -109,8 +116,8 @@ function AdminShell({ session, network, onLogout }) {
           </button>
           <h1>{title}</h1>
           <span className="spacer" />
-          <Link to="/admin/movies/new" className="btn btn-primary btn-sm">
-            <PlusIcon width="15" height="15" /> New movie
+          <Link to="/admin/movies/new" className="btn btn-primary btn-sm admin-topbar-upload">
+            <UploadIcon width="15" height="15" /> Upload movie
           </Link>
         </header>
         <div className="admin-content">

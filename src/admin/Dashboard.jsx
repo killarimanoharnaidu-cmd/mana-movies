@@ -59,6 +59,26 @@ export default function Dashboard() {
 
   return (
     <div className="stack">
+      <section className="admin-upload-hero">
+        <div>
+          <span className="admin-upload-eyebrow">Movie upload</span>
+          <h2>Upload a Telugu movie</h2>
+          <p>
+            Pick a poster (JPG, JPEG, PNG or WebP up to 5 MB), fill in the title, year, language, genre,
+            description and the private URL, then publish — the movie appears on the public site and in its
+            year collection immediately.
+          </p>
+        </div>
+        <div className="admin-upload-hero-actions">
+          <Link to="/admin/movies/new" className="btn btn-primary">
+            <UploadIcon width="16" height="16" /> Upload a movie
+          </Link>
+          <Link to="/admin/movies" className="btn btn-ghost">
+            Manage catalogue
+          </Link>
+        </div>
+      </section>
+
       <div className="stat-grid">
         <StatCard label="Total movies" value={stats.totals.all} hint="Live catalogue records" icon={FilmIcon} />
         <StatCard label="Published" value={stats.totals.published} hint="Visible on the public site" icon={CheckIcon} tone="ok" />
