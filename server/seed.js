@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { get, run, buildSearchBlob } from './db.js';
+import { get, run, all, buildSearchBlob } from './db.js';
 import { POSTER_DIR } from './config.js';
 
 const escapeXml = (value) =>
@@ -216,6 +216,35 @@ const slug = (title) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
+
+/** Every seeded sample movie carries this private-URL prefix, so demo rows are
+ *  identifiable without a schema change. */
+const DEMO_URL_PREFIX = 'https://vault.example.com/watch/';
+
+/**
+ * Removes the seeded demo catalogue (rows + poster files). Real movies uploaded
+ * through the admin portal never use the demo URL prefix, so they are untouched.
+ */
+export function purgeDemoCatalogue() {
+  const rows = all('SELECT id, poster_file FROM movies WHERE private_url LIKE ?', [
+    `${DEMO_URL_PREFIX}%`
+  ]);
+  if (!rows.length) return { purged: 0 };
+
+  for (const row of rows) {
+    if (row.poster_file) {
+      try {
+        fs.unlinkSync(path.join(POSTER_DIR, row.poster_file));
+      } catch {
+        /* poster already gone */
+      }
+    }
+    run('DELETE FROM movies WHERE id = ?', [row.id]);
+  }
+
+  console.log(`[seed] removed ${rows.length} demo movies`);
+  return { purged: rows.length };
+}
 
 /** Seeds an original sample catalogue the first time the database is empty. */
 export function seedIfEmpty() {
