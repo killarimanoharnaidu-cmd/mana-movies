@@ -15,7 +15,7 @@ export default function Logo({ to = '/', compact = false }) {
       </span>
       <span className="brand-text">
         <span className="brand-name">
-          Mana<span>Movies</span>
+          Mana <span>Movies</span>
         </span>
         {!compact && <span className="brand-sub">Telugu Cinema Collection</span>}
       </span>
