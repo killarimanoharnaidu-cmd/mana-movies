@@ -42,23 +42,28 @@ function boot({ port, allowlist = '' }) {
     });
     let log = '';
     let token = null;
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ child, token, log: () => log });
+    };
     const onData = (chunk) => {
       log += chunk.toString();
       const match = log.match(/Paste:\s*([a-f0-9]{64})/);
-      if (match && !token) {
-        token = match[1];
-        resolve({ child, token, log: () => log });
-      }
+      if (match && !token) token = match[1];
+      // The banner only appears on a fresh database; an existing install just listens.
+      if (token || /listening on/i.test(log)) settle();
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', (chunk) => {
       log += chunk.toString();
     });
     child.on('exit', (code) => {
-      if (!token) reject(new Error(`server exited (${code}) before setup banner:\n${log}`));
+      if (!settled) reject(new Error(`server exited (${code}) before it was ready:\n${log}`));
     });
     setTimeout(() => {
-      if (!token) reject(new Error(`no setup banner within 25s:\n${log}`));
+      if (!settled) reject(new Error(`server not ready within 25s:\n${log}`));
     }, 25000);
   });
 }
@@ -86,6 +91,7 @@ const cookieFrom = (res) => (res.headers.getSetCookie?.() || [res.headers.get('s
 async function main() {
   const PORT = 3411;
   const server = await boot({ port: PORT });
+  assert.ok(server.token, 'fresh database prints a one-time setup token');
   const API = `${base(PORT)}/api`;
   let cookie = '';
   const auth = () => ({ cookie, 'content-type': 'application/json' });
