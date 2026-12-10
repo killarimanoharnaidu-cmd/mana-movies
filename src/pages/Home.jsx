@@ -11,7 +11,7 @@ function SkeletonGrid({ count = 6 }) {
   return (
     <div className="movie-grid">
       {Array.from({ length: count }).map((_, index) => (
-        <div className="movie-card skeleton" key={index}>
+        <div className="movie-card-skeleton skeleton" key={index} aria-hidden="true">
           <div className="poster-wrap" />
           <div className="card-body">
             <span className="sk-line" />
