@@ -358,7 +358,19 @@ router.patch('/movies/:id', requireAdmin, posterUpload, (req, res) => {
   const existing = get('SELECT * FROM movies WHERE id = ?', [req.params.id]);
   if (!existing) return res.status(404).json({ error: 'not_found', message: 'Movie not found.' });
 
-  const { errors, values } = validateMovie(req.body);
+  // Partial edits: fall back to the stored record for any field not supplied.
+  const body = req.body || {};
+  const merged = {
+    title: body.title ?? existing.title,
+    releaseYear: body.releaseYear ?? body.release_year ?? existing.release_year,
+    language: body.language ?? existing.language,
+    genre: body.genre ?? existing.genre,
+    description: body.description ?? existing.description,
+    privateUrl: body.privateUrl ?? body.private_url ?? existing.private_url,
+    status: body.status ?? existing.status
+  };
+
+  const { errors, values } = validateMovie(merged);
   if (errors.length) {
     return res.status(400).json({ error: 'validation_failed', message: errors[0], errors });
   }
