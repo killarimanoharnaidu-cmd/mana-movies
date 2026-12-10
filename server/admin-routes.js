@@ -6,6 +6,7 @@ import { clientIp, parseAllowlist } from './net.js';
 import { deletePoster, posterUpload, savePoster } from './upload.js';
 import {
   clearLoginAttempts,
+  completeSetupWithOwnCredential,
   createSession,
   destroySession,
   generateAdminPassword,
@@ -86,6 +87,38 @@ router.post('/setup/reveal', (req, res) => {
     username: result.username,
     password: result.password,
     message: 'Credential released. Store it safely - it will not be shown again.'
+  });
+});
+
+router.post('/setup/claim', (req, res) => {
+  const ip = clientIp(req);
+  const lock = loginLockStatus(ip);
+  if (lock.locked) {
+    return res.status(429).json({
+      error: 'rate_limited',
+      message: `Too many attempts. Try again in ${Math.ceil(lock.retryAfterSeconds / 60)} minute(s).`,
+      retryAfterSeconds: lock.retryAfterSeconds
+    });
+  }
+  const result = completeSetupWithOwnCredential({
+    token: String(req.body?.token ?? '').trim(),
+    username: req.body?.username,
+    password: req.body?.password
+  });
+  if (!result.ok) {
+    recordLoginAttempt(ip, 'setup', false);
+    audit(null, 'setup_failed', result.error, ip);
+    return res.status(result.error === 'too_many_attempts' ? 429 : 400).json({
+      error: result.error,
+      message: result.message
+    });
+  }
+  recordLoginAttempt(ip, 'setup', true);
+  audit(result.username, 'setup_completed', 'Administrator chose their own username and password', ip);
+  res.json({
+    ok: true,
+    username: result.username,
+    message: 'Administrator account created. Sign in with your new credentials.'
   });
 });
 

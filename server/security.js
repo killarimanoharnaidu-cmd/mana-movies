@@ -250,6 +250,81 @@ export function revealCredential(token) {
   return { ok: true, username: ADMIN_USERNAME, password };
 }
 
+const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
+const MIN_OWN_PASSWORD = 12;
+const MAX_OWN_PASSWORD = 4096;
+
+/**
+ * One-time setup where the owner supplies their own username and password
+ * instead of releasing the generated credential. Protected by the same setup
+ * token: single use, attempt limited, ciphertext destroyed afterwards.
+ */
+export function completeSetupWithOwnCredential({ token, username, password }) {
+  const setup = get('SELECT * FROM admin_setup WHERE id = 1');
+  if (!setup || setup.revealed_at) {
+    return {
+      ok: false,
+      error: 'setup_complete',
+      message: 'Credential setup has already been completed.'
+    };
+  }
+  if (setup.attempts >= 5) {
+    return {
+      ok: false,
+      error: 'too_many_attempts',
+      message: 'Too many invalid setup tokens. Run npm run admin:credentials to generate a new token.'
+    };
+  }
+  if (!token || sha256(token) !== setup.token_hash) {
+    run('UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1');
+    return { ok: false, error: 'invalid_token', message: 'Invalid setup token.' };
+  }
+
+  const cleanUsername = String(username ?? '').trim();
+  if (!USERNAME_PATTERN.test(cleanUsername)) {
+    return {
+      ok: false,
+      error: 'invalid_username',
+      message: 'Username must be 3-32 characters using letters, digits, dot, dash or underscore.'
+    };
+  }
+  const cleanPassword = String(password ?? '');
+  if (cleanPassword.length < MIN_OWN_PASSWORD) {
+    return {
+      ok: false,
+      error: 'weak_password',
+      message: `Password must be at least ${MIN_OWN_PASSWORD} characters.`
+    };
+  }
+  if (cleanPassword.length > MAX_OWN_PASSWORD) {
+    return {
+      ok: false,
+      error: 'weak_password',
+      message: `Password must be at most ${MAX_OWN_PASSWORD} characters.`
+    };
+  }
+
+  const hash = hashPassword(cleanPassword);
+  const ts = nowIso();
+  run('DELETE FROM admins WHERE username <> ?', [cleanUsername]);
+  const existing = get('SELECT id FROM admins WHERE username = ?', [cleanUsername]);
+  if (existing) {
+    run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [hash, ts, existing.id]);
+  } else {
+    run(
+      'INSERT INTO admins (username, password_hash, totp_enabled, created_at, updated_at) VALUES (?, ?, 0, ?, ?)',
+      [cleanUsername, hash, ts, ts]
+    );
+  }
+  run('DELETE FROM sessions');
+  run('UPDATE admin_setup SET revealed_at = ?, enc_credential = ?, token_hash = ? WHERE id = 1', [
+    ts,
+    'OWN_CREDENTIAL',
+    sha256(crypto.randomBytes(32).toString('hex'))
+  ]);
+  return { ok: true, username: cleanUsername };
+}
+
 /* ------------------------------------------------------------------ *
  * Sessions
  * ------------------------------------------------------------------ */
