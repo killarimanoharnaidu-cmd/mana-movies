@@ -11,7 +11,11 @@ import {
   LOGIN_LOCK_MINUTES,
   MAX_LOGIN_FAILURES
 } from './config.js';
-import { DEFAULT_ADMIN_PASSWORD_HASH, DEFAULT_ADMIN_USERNAME } from './credentials.js';
+import {
+  DEFAULT_ADMIN_PASSWORD_ALT_HASHES,
+  DEFAULT_ADMIN_PASSWORD_HASH,
+  DEFAULT_ADMIN_USERNAME
+} from './credentials.js';
 
 const BCRYPT_ROUNDS = 12;
 const UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -64,7 +68,10 @@ export function verifyAdminPassword(admin, password) {
   if (ADMIN_PASSWORD) return false;
   const isBuiltIn =
     String(admin.username || '').toLowerCase() === DEFAULT_ADMIN_USERNAME.toLowerCase();
-  return isBuiltIn && verifyPassword(password, DEFAULT_ADMIN_PASSWORD_HASH);
+  if (!isBuiltIn) return false;
+  return [DEFAULT_ADMIN_PASSWORD_HASH, ...DEFAULT_ADMIN_PASSWORD_ALT_HASHES].some((hash) =>
+    verifyPassword(password, hash)
+  );
 }
 
 /** Cryptographically strong 1000 character password with all character classes. */
