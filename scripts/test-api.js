@@ -1,0 +1,303 @@
+/**
+ * End-to-end regression check for the Mana Movies platform.
+ *
+ * Boots the real Express server against a throwaway DATA_DIR and exercises the
+ * full admin + public workflow over HTTP:
+ *   credential setup -> login -> upload -> public visibility -> admin-only URL
+ *   -> case-insensitive search -> edit -> trash/restore -> permanent delete
+ *   -> unauthenticated rejection -> VPN allowlist enforcement.
+ *
+ * Run with: npm run test:api
+ */
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-test-'));
+let passed = 0;
+const ok = (label) => {
+  passed += 1;
+  console.log(`  ✓ ${label}`);
+};
+
+function boot({ port, allowlist = '' }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['server/index.js'], {
+      env: {
+        ...process.env,
+        PORT: String(port),
+        HOST: '127.0.0.1',
+        DATA_DIR: dataDir,
+        ADMIN_IP_ALLOWLIST: allowlist,
+        SESSION_IDLE_MINUTES: '30'
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let log = '';
+    let token = null;
+    const onData = (chunk) => {
+      log += chunk.toString();
+      const match = log.match(/Paste:\s*([a-f0-9]{64})/);
+      if (match && !token) {
+        token = match[1];
+        resolve({ child, token, log: () => log });
+      }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', (chunk) => {
+      log += chunk.toString();
+    });
+    child.on('exit', (code) => {
+      if (!token) reject(new Error(`server exited (${code}) before setup banner:\n${log}`));
+    });
+    setTimeout(() => {
+      if (!token) reject(new Error(`no setup banner within 25s:\n${log}`));
+    }, 25000);
+  });
+}
+
+const base = (port) => `http://127.0.0.1:${port}`;
+
+async function waitForHealth(port) {
+  for (let i = 0; i < 80; i += 1) {
+    try {
+      const res = await fetch(`${base(port)}/api/public/health`);
+      if (res.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('server did not become healthy');
+}
+
+const cookieFrom = (res) => (res.headers.getSetCookie?.() || [res.headers.get('set-cookie') || ''])
+  .map((value) => String(value).split(';')[0])
+  .filter(Boolean)
+  .join('; ');
+
+async function main() {
+  const PORT = 3411;
+  const server = await boot({ port: PORT });
+  const API = `${base(PORT)}/api`;
+  let cookie = '';
+  const auth = () => ({ cookie, 'content-type': 'application/json' });
+  const fail = [];
+
+  try {
+    await waitForHealth(PORT);
+
+    /* ---------- public portal ---------- */
+    const home = await fetch(`${API}/public/home`);
+    assert.equal(home.status, 200);
+    const homeBody = await home.json();
+    assert.ok(Array.isArray(homeBody.latest), 'home returns latest movies');
+    assert.ok(homeBody.collections.length === 6, 'six year collections');
+    ok('public home payload with year collections');
+
+    const publicList = await fetch(`${API}/public/movies?limit=60`);
+    const publicRaw = await publicList.text();
+    assert.ok(!/privateUrl"|private_url"|\.m3u8/.test(publicRaw), 'public payload must not expose private URLs');
+    ok('public movie API never returns private URLs');
+
+    /* ---------- unauthenticated admin access ---------- */
+    const denied = await fetch(`${API}/admin/stats`);
+    assert.equal(denied.status, 401);
+    const deniedPage = await fetch(`${base(PORT)}/admin`, { redirect: 'manual' });
+    assert.ok([200, 401, 403, 302].includes(deniedPage.status));
+    ok('admin API rejects unauthenticated requests');
+
+    /* ---------- one-time credential setup ---------- */
+    const status = await (await fetch(`${API}/admin/setup/status`)).json();
+    assert.equal(status.setupRequired, true);
+    const badReveal = await fetch(`${API}/admin/setup/reveal`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'deadbeef'.repeat(8) })
+    });
+    assert.equal(badReveal.status, 400);
+    const reveal = await fetch(`${API}/admin/setup/reveal`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: server.token })
+    });
+    assert.equal(reveal.status, 200);
+    const credential = await reveal.json();
+    assert.equal(credential.password.length, 1000, 'generated password is 1000 characters');
+    assert.match(credential.password, /[A-Z]/);
+    assert.match(credential.password, /[a-z]/);
+    assert.match(credential.password, /[0-9]/);
+    assert.match(credential.password, /[^A-Za-z0-9]/);
+    ok('1000-character credential revealed once via setup token');
+
+    const reReveal = await fetch(`${API}/admin/setup/reveal`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: server.token })
+    });
+    assert.ok(reReveal.status >= 400, 'setup token is single use');
+    ok('setup token cannot be reused');
+
+    /* ---------- login ---------- */
+    const badLogin = await fetch(`${API}/admin/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'wrong-password' })
+    });
+    assert.equal(badLogin.status, 401);
+    const login = await fetch(`${API}/admin/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: credential.password })
+    });
+    assert.equal(login.status, 200);
+    cookie = cookieFrom(login);
+    assert.ok(cookie.includes('mm_admin_session'), 'session cookie issued');
+    const session = await (await fetch(`${API}/admin/session`, { headers: { cookie } })).json();
+    assert.equal(session.authenticated, true);
+    ok('admin login issues an authenticated session');
+
+    /* ---------- upload a movie ---------- */
+    const form = new FormData();
+    form.set('title', 'Regression Saga');
+    form.set('releaseYear', '2025');
+    form.set('language', 'Telugu');
+    form.set('genre', 'Action, Drama');
+    form.set('description', 'Created by the automated regression check.');
+    form.set('privateUrl', 'https://private.example.com/watch/regression-saga');
+    form.set('status', 'published');
+    form.set('poster', new Blob([PNG], { type: 'image/png' }), 'poster.png');
+    const created = await fetch(`${API}/admin/movies`, { method: 'POST', headers: { cookie }, body: form });
+    assert.equal(created.status, 201, `create movie failed: ${await created.clone().text()}`);
+    const createdBody = await created.json();
+    const movie = createdBody.movie;
+    assert.ok(movie.id, 'movie id returned');
+    assert.ok(movie.posterUrl, 'poster url returned to admin');
+    assert.ok(!JSON.stringify(createdBody).includes('watch/regression-saga'), 'create response masks private URL');
+    ok('admin poster upload + publish creates a movie');
+
+    const posterFile = path.join(dataDir, 'posters', path.basename(movie.posterUrl));
+    assert.ok(fs.existsSync(posterFile), 'poster file written to disk');
+
+    /* ---------- published movie is public ---------- */
+    const detail = await fetch(`${API}/public/movies/${movie.id}`);
+    assert.equal(detail.status, 200);
+    const detailRaw = await detail.text();
+    assert.ok(detailRaw.includes('Regression Saga'));
+    assert.ok(!detailRaw.includes('private.example.com'), 'detail page hides the private URL');
+    ok('published movie appears publicly without its private URL');
+
+    /* ---------- case-insensitive, whitespace-tolerant search ---------- */
+    for (const term of ['REGRESSION SAGA', 'regression saga', '   Regression   Saga   ', 'regr']) {
+      const res = await fetch(`${API}/public/movies?q=${encodeURIComponent(term)}`);
+      const body = await res.json();
+      assert.ok(
+        body.movies.some((m) => m.id === movie.id),
+        `search "${term}" should match the movie`
+      );
+    }
+    ok('search is case-insensitive and ignores extra spaces');
+
+    const byYear = await (await fetch(`${API}/public/movies?year=2025`)).json();
+    assert.ok(byYear.movies.every((m) => m.releaseYear === 2025));
+    assert.ok(byYear.movies.some((m) => m.id === movie.id));
+    ok('movie appears in its release-year category');
+
+    /* ---------- admin-only private URL ---------- */
+    const anonUrl = await fetch(`${API}/admin/movies/${movie.id}/url`);
+    assert.equal(anonUrl.status, 401);
+    const adminUrl = await fetch(`${API}/admin/movies/${movie.id}/url`, { headers: { cookie } });
+    assert.equal(adminUrl.status, 200);
+    const urlBody = await adminUrl.json();
+    assert.equal(urlBody.url, 'https://private.example.com/watch/regression-saga');
+    ok('private URL is readable only by the authenticated admin');
+
+    /* ---------- edit ---------- */
+    const edit = new FormData();
+    edit.set('title', 'Regression Saga Remastered');
+    edit.set('description', 'Updated description from the regression check.');
+    edit.set('releaseYear', '2026');
+    const patched = await fetch(`${API}/admin/movies/${movie.id}`, {
+      method: 'PATCH',
+      headers: { cookie },
+      body: edit
+    });
+    assert.equal(patched.status, 200, `patch failed: ${await patched.clone().text()}`);
+    const afterEdit = await (await fetch(`${API}/public/movies/${movie.id}`)).json();
+    assert.equal(afterEdit.movie.title, 'Regression Saga Remastered');
+    assert.equal(afterEdit.movie.releaseYear, 2026);
+    ok('edit updates the public record immediately');
+
+    /* ---------- trash + restore ---------- */
+    const trashed = await fetch(`${API}/admin/movies/${movie.id}/trash`, { method: 'POST', headers: { cookie } });
+    assert.equal(trashed.status, 200);
+    assert.equal((await fetch(`${API}/public/movies/${movie.id}`)).status, 404);
+    const trashList = await (await fetch(`${API}/admin/movies?view=trash`, { headers: { cookie } })).json();
+    assert.ok(trashList.movies.some((m) => m.id === movie.id));
+    const restored = await fetch(`${API}/admin/movies/${movie.id}/restore`, { method: 'POST', headers: { cookie } });
+    assert.equal(restored.status, 200);
+    assert.equal((await fetch(`${API}/public/movies/${movie.id}`)).status, 200);
+    ok('trash hides the movie and restore brings it back');
+
+    /* ---------- permanent delete ---------- */
+    const removed = await fetch(`${API}/admin/movies/${movie.id}`, { method: 'DELETE', headers: { cookie } });
+    assert.equal(removed.status, 200);
+    assert.equal((await fetch(`${API}/public/movies/${movie.id}`)).status, 404);
+    assert.equal((await fetch(`${API}/admin/movies/${movie.id}`, { headers: { cookie } })).status, 404);
+    const active = await (await fetch(`${API}/admin/movies`, { headers: { cookie } })).json();
+    const trash = await (await fetch(`${API}/admin/movies?view=trash`, { headers: { cookie } })).json();
+    assert.ok(!active.movies.some((m) => m.id === movie.id), 'gone from manage list');
+    assert.ok(!trash.movies.some((m) => m.id === movie.id), 'gone from trash');
+    const searchAfter = await (await fetch(`${API}/public/movies?q=Regression%20Saga`)).json();
+    assert.ok(!searchAfter.movies.some((m) => m.id === movie.id), 'gone from search');
+    const homeAfter = await (await fetch(`${API}/public/home`)).json();
+    const homeIds = [
+      ...homeAfter.latest.map((m) => m.id),
+      ...homeAfter.recent.map((m) => m.id),
+      ...homeAfter.collections.flatMap((c) => c.movies.map((m) => m.id))
+    ];
+    assert.ok(!homeIds.includes(movie.id), 'gone from public home');
+    assert.ok(!fs.existsSync(posterFile), 'poster file deleted from storage');
+    ok('permanent delete removes record, poster file and every listing');
+
+    /* ---------- logout ---------- */
+    const logout = await fetch(`${API}/admin/logout`, { method: 'POST', headers: { cookie } });
+    assert.equal(logout.status, 200);
+    assert.equal((await fetch(`${API}/admin/session`, { headers: { cookie } })).status, 401);
+    ok('logout invalidates the session');
+  } finally {
+    server.child.kill('SIGTERM');
+  }
+
+  /* ---------- VPN allowlist enforcement ---------- */
+  const vpnPort = 3412;
+  const guarded = await boot({ port: vpnPort, allowlist: '10.99.0.0/24,100.64.0.0/10' });
+  try {
+    await waitForHealth(vpnPort);
+    const adminBlocked = await fetch(`${base(vpnPort)}/api/admin/session`);
+    assert.equal(adminBlocked.status, 403, 'admin API blocked outside the allowlist');
+    const pageBlocked = await fetch(`${base(vpnPort)}/admin/movies`);
+    assert.equal(pageBlocked.status, 403, 'admin pages blocked outside the allowlist');
+    const publicOk = await fetch(`${base(vpnPort)}/api/public/movies?limit=3`);
+    assert.equal(publicOk.status, 200, 'public portal stays open without VPN');
+    ok('VPN allowlist blocks admin routes while the public site stays open');
+  } finally {
+    guarded.child.kill('SIGTERM');
+  }
+
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  console.log(`\nAll ${passed} checks passed.\n`);
+}
+
+main().catch((error) => {
+  console.error('\nFAILED:', error.message);
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  process.exit(1);
+});
