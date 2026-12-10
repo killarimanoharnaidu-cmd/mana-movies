@@ -11,6 +11,7 @@ import {
   LOGIN_LOCK_MINUTES,
   MAX_LOGIN_FAILURES
 } from './config.js';
+import { DEFAULT_ADMIN_PASSWORD_HASH, DEFAULT_ADMIN_USERNAME } from './credentials.js';
 
 const BCRYPT_ROUNDS = 12;
 const UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -61,265 +62,57 @@ export function generateAdminPassword(length = 1000) {
 }
 
 /* ------------------------------------------------------------------ *
- * One-time credential hand-off
- * The generated password is stored only as AES-256-GCM ciphertext keyed by
- * a one-time setup token. The token itself is only ever printed to the
- * server log, so the database alone can never reveal the password.
+ * Administrator account
+ * The admin portal signs in with a plain username + password. There is no
+ * setup token and no first-run claim step: the built-in account defined in
+ * ./credentials.js always exists, and ADMIN_USERNAME / ADMIN_PASSWORD take
+ * priority over it when they are configured.
  * ------------------------------------------------------------------ */
-function encryptCredential(plaintext, token) {
-  const key = crypto.scryptSync(token, 'mana-movies-setup-v1', 32);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64');
-}
-
-function decryptCredential(payload, token) {
-  const raw = Buffer.from(payload, 'base64');
-  const iv = raw.subarray(0, 12);
-  const tag = raw.subarray(12, 28);
-  const body = raw.subarray(28);
-  const key = crypto.scryptSync(token, 'mana-movies-setup-v1', 32);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
-}
-
-const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
-
-function printSetupBanner(token, baseUrl) {
-  const url = `${baseUrl || `http://localhost:${process.env.PORT || 3000}`}/admin/setup`;
-  const line = '='.repeat(74);
-  console.log(
-    `\n${line}\n MANA MOVIES · ONE-TIME ADMINISTRATOR CREDENTIAL SETUP\n${line}\n` +
-      ` 1. Open : ${url}\n 2. Paste: ${token}\n\n` +
-      ` The generated 1000-character administrator password is released once,\n` +
-      ` when the token above is submitted. The token appears in the server log\n` +
-      ` only and is invalidated after the first successful reveal.\n` +
-      ` Lost it? Run:  npm run admin:credentials\n${line}\n`
-  );
-}
-
-/** Marks the one-time hand-off as finished so /admin shows the login screen. */
-function markSetupComplete(ts) {
-  run(
-    `INSERT INTO admin_setup (id, token_hash, enc_credential, created_at, revealed_at, attempts)
-     VALUES (1, ?, 'ENVIRONMENT', ?, ?, 0)
-     ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash,
-       enc_credential = excluded.enc_credential, created_at = excluded.created_at,
-       revealed_at = excluded.revealed_at, attempts = 0`,
-    [sha256(crypto.randomBytes(32).toString('hex')), ts, ts]
-  );
-}
-
-/**
- * Adopts the credential supplied by ADMIN_USERNAME / ADMIN_PASSWORD.
- * Only the bcrypt hash of the SHA-256 digest is stored, so the plaintext is
- * never written to the database or the log. Safe to run on every boot: when
- * the stored hash already verifies, existing sessions are preserved.
- */
-function adoptEnvCredential() {
-  const ts = nowIso();
-  const current = get('SELECT * FROM admins ORDER BY id LIMIT 1');
-  const setup = get('SELECT revealed_at FROM admin_setup WHERE id = 1');
-
-  if (current && current.username === ADMIN_USERNAME && verifyPassword(ADMIN_PASSWORD, current.password_hash)) {
-    if (!setup || !setup.revealed_at) markSetupComplete(ts);
-    return { ready: true, setupPending: false, rotated: false, source: 'environment', username: ADMIN_USERNAME };
-  }
-
-  const passwordHash = hashPassword(ADMIN_PASSWORD);
-  if (current) {
-    // Adopt the configured name and password on the single administrator row.
-    run('UPDATE admins SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?', [
-      ADMIN_USERNAME,
-      passwordHash,
-      ts,
-      current.id
-    ]);
-  } else {
-    run('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)', [
-      ADMIN_USERNAME,
-      passwordHash,
-      ts,
-      ts
-    ]);
-  }
-  run('DELETE FROM admins WHERE username != ?', [ADMIN_USERNAME]);
-  run('DELETE FROM sessions');
-  markSetupComplete(ts);
-  return { ready: true, setupPending: false, rotated: Boolean(current), source: 'environment', username: ADMIN_USERNAME };
-}
-
-/**
- * Creates the administrator account and the one-time credential hand-off.
- * Re-running before the credential has been revealed rotates it and prints a
- * fresh token, so a restart can never lock the owner out permanently.
- */
-export function ensureAdminCredentials({ rotate = false, baseUrl = '' } = {}) {
-  // An explicitly configured password always wins over the generated one.
-  if (ADMIN_PASSWORD) return adoptEnvCredential();
-
-  const admin = get('SELECT * FROM admins ORDER BY id LIMIT 1');
-  const setup = get('SELECT * FROM admin_setup WHERE id = 1');
-
-  if (admin && setup && setup.revealed_at && !rotate) {
-    return { ready: true, setupPending: false, rotated: false };
-  }
-
-  const password = generateAdminPassword(1000);
-  const token = crypto.randomBytes(32).toString('hex');
-  const passwordHash = hashPassword(password);
+export function ensureAdminAccount() {
   const ts = nowIso();
 
-  if (!admin) {
-    run('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)', [
-      ADMIN_USERNAME,
-      passwordHash,
-      ts,
-      ts
-    ]);
-  } else {
-    run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [
-      passwordHash,
-      ts,
-      admin.id
-    ]);
+  if (ADMIN_PASSWORD) {
+    const current = get('SELECT * FROM admins WHERE username = ? COLLATE NOCASE', [ADMIN_USERNAME]);
+    if (current && verifyPassword(ADMIN_PASSWORD, current.password_hash)) {
+      return { ready: true, username: current.username, source: 'environment', changed: false };
+    }
+    const passwordHash = hashPassword(ADMIN_PASSWORD);
+    if (current) {
+      run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [passwordHash, ts, current.id]);
+    } else {
+      run(
+        'INSERT INTO admins (username, password_hash, totp_enabled, created_at, updated_at) VALUES (?, ?, 0, ?, ?)',
+        [ADMIN_USERNAME, passwordHash, ts, ts]
+      );
+    }
+    run('DELETE FROM admins WHERE username != ?', [ADMIN_USERNAME]);
     run('DELETE FROM sessions');
+    return { ready: true, username: ADMIN_USERNAME, source: 'environment', changed: true };
   }
 
-  const payload = encryptCredential(password, token);
+  // No environment override: keep the built-in account, and never overwrite a
+  // password the owner has already changed from the admin settings screen.
+  const current = get('SELECT * FROM admins WHERE username = ? COLLATE NOCASE', [DEFAULT_ADMIN_USERNAME]);
+  if (current) {
+    return { ready: true, username: current.username, source: 'built-in', changed: false };
+  }
   run(
-    `INSERT INTO admin_setup (id, token_hash, enc_credential, created_at, revealed_at, attempts)
-     VALUES (1, ?, ?, ?, NULL, 0)
-     ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash,
-       enc_credential = excluded.enc_credential, created_at = excluded.created_at,
-       revealed_at = NULL, attempts = 0`,
-    [sha256(token), payload, ts]
+    'INSERT INTO admins (username, password_hash, totp_enabled, created_at, updated_at) VALUES (?, ?, 0, ?, ?)',
+    [DEFAULT_ADMIN_USERNAME, DEFAULT_ADMIN_PASSWORD_HASH, ts, ts]
   );
-
-  printSetupBanner(token, baseUrl);
-  return { ready: false, setupPending: true, rotated: Boolean(admin) };
+  run('DELETE FROM admins WHERE username != ?', [DEFAULT_ADMIN_USERNAME]);
+  run('DELETE FROM sessions');
+  return { ready: true, username: DEFAULT_ADMIN_USERNAME, source: 'built-in', changed: true };
 }
 
-export function setupStatus() {
-  const admin = get('SELECT id FROM admins ORDER BY id LIMIT 1');
-  const setup = get('SELECT revealed_at FROM admin_setup WHERE id = 1');
+/** Public, non-secret facts about the sign-in form. */
+export function accountStatus() {
+  const admin = get('SELECT username FROM admins ORDER BY id LIMIT 1');
   return {
     accountExists: Boolean(admin),
-    setupRequired: Boolean(admin) && Boolean(setup) && !setup.revealed_at,
-    completed: Boolean(admin) && Boolean(setup && setup.revealed_at)
+    username: admin?.username ?? null,
+    managedByEnvironment: Boolean(ADMIN_PASSWORD)
   };
-}
-
-/** One-time reveal. Invalidates the token and destroys the ciphertext. */
-export function revealCredential(token) {
-  const setup = get('SELECT * FROM admin_setup WHERE id = 1');
-  if (!setup || setup.revealed_at) {
-    return {
-      ok: false,
-      error: 'setup_complete',
-      message: 'Credential setup has already been completed.'
-    };
-  }
-  if (setup.attempts >= 5) {
-    return {
-      ok: false,
-      error: 'too_many_attempts',
-      message: 'Too many invalid setup tokens. Run npm run admin:credentials to generate a new token.'
-    };
-  }
-  if (!token || sha256(token) !== setup.token_hash) {
-    run('UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1');
-    return { ok: false, error: 'invalid_token', message: 'Invalid setup token.' };
-  }
-  let password;
-  try {
-    password = decryptCredential(setup.enc_credential, token);
-  } catch {
-    return { ok: false, error: 'invalid_token', message: 'Invalid setup token.' };
-  }
-  run('UPDATE admin_setup SET revealed_at = ?, enc_credential = ?, token_hash = ? WHERE id = 1', [
-    nowIso(),
-    'REVEALED',
-    sha256(crypto.randomBytes(32).toString('hex'))
-  ]);
-  return { ok: true, username: ADMIN_USERNAME, password };
-}
-
-const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
-const MIN_OWN_PASSWORD = 12;
-const MAX_OWN_PASSWORD = 4096;
-
-/**
- * One-time setup where the owner supplies their own username and password
- * instead of releasing the generated credential. Protected by the same setup
- * token: single use, attempt limited, ciphertext destroyed afterwards.
- */
-export function completeSetupWithOwnCredential({ token, username, password }) {
-  const setup = get('SELECT * FROM admin_setup WHERE id = 1');
-  if (!setup || setup.revealed_at) {
-    return {
-      ok: false,
-      error: 'setup_complete',
-      message: 'Credential setup has already been completed.'
-    };
-  }
-  if (setup.attempts >= 5) {
-    return {
-      ok: false,
-      error: 'too_many_attempts',
-      message: 'Too many invalid setup tokens. Run npm run admin:credentials to generate a new token.'
-    };
-  }
-  if (!token || sha256(token) !== setup.token_hash) {
-    run('UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1');
-    return { ok: false, error: 'invalid_token', message: 'Invalid setup token.' };
-  }
-
-  const cleanUsername = String(username ?? '').trim();
-  if (!USERNAME_PATTERN.test(cleanUsername)) {
-    return {
-      ok: false,
-      error: 'invalid_username',
-      message: 'Username must be 3-32 characters using letters, digits, dot, dash or underscore.'
-    };
-  }
-  const cleanPassword = String(password ?? '');
-  if (cleanPassword.length < MIN_OWN_PASSWORD) {
-    return {
-      ok: false,
-      error: 'weak_password',
-      message: `Password must be at least ${MIN_OWN_PASSWORD} characters.`
-    };
-  }
-  if (cleanPassword.length > MAX_OWN_PASSWORD) {
-    return {
-      ok: false,
-      error: 'weak_password',
-      message: `Password must be at most ${MAX_OWN_PASSWORD} characters.`
-    };
-  }
-
-  const hash = hashPassword(cleanPassword);
-  const ts = nowIso();
-  run('DELETE FROM admins WHERE username <> ?', [cleanUsername]);
-  const existing = get('SELECT id FROM admins WHERE username = ?', [cleanUsername]);
-  if (existing) {
-    run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [hash, ts, existing.id]);
-  } else {
-    run(
-      'INSERT INTO admins (username, password_hash, totp_enabled, created_at, updated_at) VALUES (?, ?, 0, ?, ?)',
-      [cleanUsername, hash, ts, ts]
-    );
-  }
-  run('DELETE FROM sessions');
-  run('UPDATE admin_setup SET revealed_at = ?, enc_credential = ?, token_hash = ? WHERE id = 1', [
-    ts,
-    'OWN_CREDENTIAL',
-    sha256(crypto.randomBytes(32).toString('hex'))
-  ]);
-  return { ok: true, username: cleanUsername };
 }
 
 /* ------------------------------------------------------------------ *
