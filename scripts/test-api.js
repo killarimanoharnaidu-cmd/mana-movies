@@ -341,6 +341,61 @@ async function main() {
     managed.child.kill('SIGTERM');
   }
 
+  /* ---------- owner-chosen credential via the one-time setup token ---------- */
+  const claimPort = 3414;
+  const claimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-claim-'));
+  const claimUser = 'mana-movies';
+  const claimPassword = `Owner!Chosen-${'Zx9#k'.repeat(30)}`;
+  const claim = await boot({ port: claimPort, env: { DATA_DIR: claimDir } });
+  try {
+    assert.ok(claim.token, 'fresh database prints a setup token for the claim flow');
+    await waitForHealth(claimPort);
+    const claimBase = base(claimPort);
+
+    const weak = await fetch(`${claimBase}/api/admin/setup/claim`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: claim.token, username: claimUser, password: 'short' })
+    });
+    assert.equal(weak.status, 400, 'a short password is rejected');
+
+    const claimed = await fetch(`${claimBase}/api/admin/setup/claim`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: claim.token, username: claimUser, password: claimPassword })
+    });
+    assert.equal(claimed.status, 200, `claim failed: ${await claimed.clone().text()}`);
+    const claimedBody = await claimed.json();
+    assert.equal(claimedBody.username, claimUser);
+    assert.ok(!claimedBody.password, 'the claim response never echoes the password');
+
+    const claimLogin = await fetch(`${claimBase}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: claimPassword })
+    });
+    assert.equal(claimLogin.status, 200, `owner-chosen login failed: ${await claimLogin.clone().text()}`);
+    const claimBody = await claimLogin.json();
+    assert.equal(claimBody.admin.username, claimUser, 'the owner-chosen username is adopted');
+
+    const reused = await fetch(`${claimBase}/api/admin/setup/claim`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: claim.token, username: 'someone-else', password: claimPassword })
+    });
+    assert.equal(reused.status, 400, 'the setup token cannot be reused after claiming');
+
+    const claimCookie = cookieFrom(claimLogin);
+    const claimSettings = await (
+      await fetch(`${claimBase}/api/admin/settings`, { headers: { cookie: claimCookie } })
+    ).json();
+    assert.equal(claimSettings.admin.username, claimUser);
+    ok('owner-chosen username and password can be set with the setup token');
+  } finally {
+    claim.child.kill('SIGTERM');
+    fs.rmSync(claimDir, { recursive: true, force: true });
+  }
+
   fs.rmSync(dataDir, { recursive: true, force: true });
   console.log(`\nAll ${passed} checks passed.\n`);
 }

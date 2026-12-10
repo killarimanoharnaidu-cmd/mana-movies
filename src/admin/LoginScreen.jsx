@@ -10,6 +10,10 @@ function SetupPanel({ onDone, network }) {
   const [busy, setBusy] = useState(false);
   const [credential, setCredential] = useState(null);
   const [error, setError] = useState('');
+  const [ownMode, setOwnMode] = useState(false);
+  const [ownUser, setOwnUser] = useState('');
+  const [ownPass, setOwnPass] = useState('');
+  const [ownPass2, setOwnPass2] = useState('');
 
   const reveal = async (event) => {
     event.preventDefault();
@@ -19,6 +23,27 @@ function SetupPanel({ onDone, network }) {
       const data = await adminApi.revealCredential(token.trim());
       setCredential(data);
       toast.push('Administrator credential released.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const claim = async (event) => {
+    event.preventDefault();
+    setError('');
+    if (ownPass !== ownPass2) {
+      setError('The two passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await adminApi.claimCredential(token.trim(), ownUser.trim(), ownPass);
+      setOwnPass('');
+      setOwnPass2('');
+      toast.push(`Administrator account set for ${data.username}.`);
+      onDone();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -63,7 +88,7 @@ function SetupPanel({ onDone, network }) {
       <h2>Administrator setup</h2>
       <p className="auth-note">
         The platform generated a 1000-character password. Enter the one-time setup token printed in the server console
-        to release it. The token is valid once.
+        to release it, or use the same token to set your own username and password. The token is valid once.
       </p>
       {network?.allowlistConfigured ? (
         <p className="auth-net">
@@ -86,6 +111,58 @@ function SetupPanel({ onDone, network }) {
           {busy ? 'Verifying…' : 'Reveal credential'}
         </button>
       </form>
+      <button
+        type="button"
+        className="btn btn-ghost"
+        onClick={() => {
+          setOwnMode((value) => !value);
+          setError('');
+        }}
+      >
+        {ownMode ? 'Use the generated password instead' : 'Set my own username and password'}
+      </button>
+      {ownMode ? (
+        <form onSubmit={claim} className="auth-form">
+          <label htmlFor="own-username">Username</label>
+          <input
+            id="own-username"
+            value={ownUser}
+            onChange={(event) => setOwnUser(event.target.value)}
+            placeholder="mana-movies"
+            autoComplete="username"
+            spellCheck="false"
+            required
+          />
+          <label htmlFor="own-password">New password</label>
+          <input
+            id="own-password"
+            type="password"
+            value={ownPass}
+            onChange={(event) => setOwnPass(event.target.value)}
+            autoComplete="new-password"
+            minLength={12}
+            required
+          />
+          <label htmlFor="own-password-confirm">Confirm password</label>
+          <input
+            id="own-password-confirm"
+            type="password"
+            value={ownPass2}
+            onChange={(event) => setOwnPass2(event.target.value)}
+            autoComplete="new-password"
+            minLength={12}
+            required
+          />
+          {error ? <p className="form-error">{error}</p> : null}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={busy || !token.trim() || !ownUser.trim() || !ownPass || !ownPass2}
+          >
+            {busy ? 'Saving…' : 'Save my credentials'}
+          </button>
+        </form>
+      ) : null}
       <p className="auth-foot">
         Lost the token? Run <code>npm run admin:credentials</code> on the server to generate a new one.
       </p>
