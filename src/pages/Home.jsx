@@ -92,7 +92,7 @@ export default function Home() {
               </Link>
             </div>
             <div className="hero-search">
-              <SearchBar placeholder="Try “Pushpa”, “action”, “Telugu”…" />
+              <SearchBar id="hero-search" placeholder="Try “Pushpa”, “action”, “Telugu”…" />
             </div>
             <div className="hero-stats">
               <div>
