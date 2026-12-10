@@ -74,7 +74,7 @@ export default function Browse({ yearMode = false }) {
         </p>
         {!yearMode ? (
           <div className="browse-search">
-            <SearchBar initialValue={q} placeholder="Search movies, genres, languages…" />
+            <SearchBar id="browse-search" initialValue={q} placeholder="Search movies, genres, languages…" />
           </div>
         ) : null}
       </div>
