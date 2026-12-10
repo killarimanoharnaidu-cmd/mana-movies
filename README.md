@@ -81,6 +81,17 @@ the database, the browser or the logs.
 * Unset `ADMIN_PASSWORD` to fall back to the generated one-time credential flow.
 * The admin Settings page shows `credentialSource` so you can confirm which mode is active.
 
+### Setting your own credentials without Settings values
+
+You do not need any environment variable to choose your own administrator
+username and password. Open `/admin` on the running app, read the one-time setup
+token from the runtime logs, paste it into the setup panel and choose **Set my own
+username and password**. The claim is guarded by the same single-use token (five
+attempts, then the encrypted hand-off is destroyed), applies the same validation
+(3–32 character username, 12+ character password) and the same bcrypt cost 12 over
+a SHA-256 digest, and immediately becomes the only administrator account. The
+generated 1000-character password is not used in that case.
+
 ---
 
 ## Administrator credential setup (one time)
@@ -95,7 +106,7 @@ the database, the browser or the logs.
 
    On AppJet hosting, open the app's **runtime logs** to read this token (it is printed on first boot only).
 
-2. Open `/admin`, paste the token into the **One-time credential setup** panel.
+2. Open `/admin`, paste the token into the **One-time credential setup** panel, then either reveal the generated password or choose **Set my own username and password** to claim the account with credentials you pick.
 3. The generated 1000-character password is displayed **once**. Copy it into a password manager immediately — only its bcrypt hash is stored.
 
 Rotate the password at any time from the server console:
