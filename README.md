@@ -59,6 +59,30 @@ npm run test:api   # 16 end-to-end checks against a throwaway database
 
 ---
 
+## Setting your own administrator username and password
+
+Instead of the generated credential you can pin the administrator login with two
+environment variables:
+
+```bash
+ADMIN_USERNAME="mana-movies"
+ADMIN_PASSWORD="<your long password>"
+```
+
+On AppJet: **Settings → Environment variables**. On every boot the server adopts
+these values: it hashes the password (bcrypt cost 12 over a SHA-256 digest, so
+passwords longer than bcrypt's 72-byte limit still count in full), renames the
+administrator account to `ADMIN_USERNAME`, drops other admin accounts and all
+sessions, and marks the one-time hand-off as complete so `/admin` shows the
+normal login screen. Only the hash is stored — the plaintext is never written to
+the database, the browser or the logs.
+
+* Changing `ADMIN_PASSWORD` later logs everyone out on the next restart.
+* Unset `ADMIN_PASSWORD` to fall back to the generated one-time credential flow.
+* The admin Settings page shows `credentialSource` so you can confirm which mode is active.
+
+---
+
 ## Administrator credential setup (one time)
 
 1. Start the server. On first boot it creates the administrator account and prints a **one-time setup token**:
@@ -114,6 +138,7 @@ This app enforces the allowlist itself; the VPN tunnels are provided by your exi
 | `HOST` | `0.0.0.0` | Bind address |
 | `DATA_DIR` | `./data` | SQLite database + uploaded posters |
 | `ADMIN_USERNAME` | `admin` | Administrator account name |
+| `ADMIN_PASSWORD` | *(empty)* | Fixed administrator password; when set it replaces the generated one-time credential |
 | `ADMIN_IP_ALLOWLIST` | *(empty)* | Comma-separated IP/CIDR allowlist for the admin portal |
 | `SESSION_IDLE_MINUTES` | see `server/config.js` | Idle session timeout |
 | `TRUST_PROXY` | `1` | Trust `X-Forwarded-For` from a reverse proxy |
