@@ -219,15 +219,12 @@ const slug = (title) =>
 
 /** Seeds an original sample catalogue the first time the database is empty. */
 export function seedIfEmpty() {
-  const { count } = db.prepare('SELECT COUNT(*) AS count FROM movies').get();
-  if (count > 0) return { seeded: 0 };
+  const { count } = get('SELECT COUNT(*) AS count FROM movies');
+  if (Number(count) > 0) return { seeded: 0 };
 
-  const insert = db.prepare(
-    `INSERT INTO movies (id, title, release_year, language, genre, description, private_url,
+  const insertSql = `INSERT INTO movies (id, title, release_year, language, genre, description, private_url,
       poster_file, poster_mime, status, search_blob, created_at, updated_at)
-     VALUES (@id, @title, @release_year, @language, @genre, @description, @private_url,
-      @poster_file, @poster_mime, @status, @search_blob, @created_at, @updated_at)`
-  );
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
   const base = Date.now() - SAMPLES.length * 36 * 60 * 60 * 1000;
   let seeded = 0;

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import db, { audit } from './db.js';
+import { get, run, audit } from './db.js';
 import {
   ADMIN_USERNAME,
   SESSION_ABSOLUTE_HOURS,
@@ -87,13 +87,13 @@ function decryptCredential(payload, token) {
 const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
 
 function printSetupBanner(token, baseUrl) {
-  const url = `${baseUrl || 'http://localhost:' + (process.env.PORT || 3000)}/admin/setup`;
+  const url = `${baseUrl || `http://localhost:${process.env.PORT || 3000}`}/admin/setup`;
   const line = '='.repeat(74);
   console.log(
     `\n${line}\n MANA MOVIES · ONE-TIME ADMINISTRATOR CREDENTIAL SETUP\n${line}\n` +
       ` 1. Open : ${url}\n 2. Paste: ${token}\n\n` +
       ` The generated 1000-character administrator password is released once,\n` +
-      ` when the token above is submitted. The token is shown in the server log\n` +
+      ` when the token above is submitted. The token appears in the server log\n` +
       ` only and is invalidated after the first successful reveal.\n` +
       ` Lost it? Run:  npm run admin:credentials\n${line}\n`
   );
@@ -105,8 +105,8 @@ function printSetupBanner(token, baseUrl) {
  * fresh token, so a restart can never lock the owner out permanently.
  */
 export function ensureAdminCredentials({ rotate = false, baseUrl = '' } = {}) {
-  const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(ADMIN_USERNAME);
-  const setup = db.prepare('SELECT * FROM admin_setup WHERE id = 1').get();
+  const admin = get('SELECT * FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const setup = get('SELECT * FROM admin_setup WHERE id = 1');
 
   if (admin && setup && setup.revealed_at && !rotate) {
     return { ready: true, setupPending: false, rotated: false };
@@ -118,34 +118,38 @@ export function ensureAdminCredentials({ rotate = false, baseUrl = '' } = {}) {
   const ts = nowIso();
 
   if (!admin) {
-    db.prepare(
-      'INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)'
-    ).run(ADMIN_USERNAME, passwordHash, ts, ts);
+    run('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+      ADMIN_USERNAME,
+      passwordHash,
+      ts,
+      ts
+    ]);
   } else {
-    db.prepare('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+    run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [
       passwordHash,
       ts,
       admin.id
-    );
-    db.prepare('DELETE FROM sessions').run();
+    ]);
+    run('DELETE FROM sessions');
   }
 
   const payload = encryptCredential(password, token);
-  db.prepare(
+  run(
     `INSERT INTO admin_setup (id, token_hash, enc_credential, created_at, revealed_at, attempts)
      VALUES (1, ?, ?, ?, NULL, 0)
      ON CONFLICT(id) DO UPDATE SET token_hash = excluded.token_hash,
        enc_credential = excluded.enc_credential, created_at = excluded.created_at,
-       revealed_at = NULL, attempts = 0`
-  ).run(sha256(token), payload, ts);
+       revealed_at = NULL, attempts = 0`,
+    [sha256(token), payload, ts]
+  );
 
   printSetupBanner(token, baseUrl);
   return { ready: false, setupPending: true, rotated: Boolean(admin) };
 }
 
 export function setupStatus() {
-  const admin = db.prepare('SELECT id FROM admins WHERE username = ?').get(ADMIN_USERNAME);
-  const setup = db.prepare('SELECT revealed_at FROM admin_setup WHERE id = 1').get();
+  const admin = get('SELECT id FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const setup = get('SELECT revealed_at FROM admin_setup WHERE id = 1');
   return {
     accountExists: Boolean(admin),
     setupRequired: Boolean(admin) && Boolean(setup) && !setup.revealed_at,
@@ -155,9 +159,13 @@ export function setupStatus() {
 
 /** One-time reveal. Invalidates the token and destroys the ciphertext. */
 export function revealCredential(token) {
-  const setup = db.prepare('SELECT * FROM admin_setup WHERE id = 1').get();
+  const setup = get('SELECT * FROM admin_setup WHERE id = 1');
   if (!setup || setup.revealed_at) {
-    return { ok: false, error: 'setup_complete', message: 'Credential setup has already been completed.' };
+    return {
+      ok: false,
+      error: 'setup_complete',
+      message: 'Credential setup has already been completed.'
+    };
   }
   if (setup.attempts >= 5) {
     return {
@@ -167,7 +175,7 @@ export function revealCredential(token) {
     };
   }
   if (!token || sha256(token) !== setup.token_hash) {
-    db.prepare('UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1').run();
+    run('UPDATE admin_setup SET attempts = attempts + 1 WHERE id = 1');
     return { ok: false, error: 'invalid_token', message: 'Invalid setup token.' };
   }
   let password;
@@ -176,9 +184,11 @@ export function revealCredential(token) {
   } catch {
     return { ok: false, error: 'invalid_token', message: 'Invalid setup token.' };
   }
-  db.prepare(
-    'UPDATE admin_setup SET revealed_at = ?, enc_credential = ?, token_hash = ? WHERE id = 1'
-  ).run(nowIso(), 'REVEALED', sha256(crypto.randomBytes(32).toString('hex')));
+  run('UPDATE admin_setup SET revealed_at = ?, enc_credential = ?, token_hash = ? WHERE id = 1', [
+    nowIso(),
+    'REVEALED',
+    sha256(crypto.randomBytes(32).toString('hex'))
+  ]);
   return { ok: true, username: ADMIN_USERNAME, password };
 }
 
@@ -202,43 +212,47 @@ export function createSession(adminId, { ip = '', userAgent = '' } = {}) {
   const now = Date.now();
   const idle = new Date(now + SESSION_IDLE_MINUTES * 60_000).toISOString();
   const absolute = new Date(now + SESSION_ABSOLUTE_HOURS * 3_600_000).toISOString();
-  db.prepare(
+  run(
     `INSERT INTO sessions (id, admin_id, ip, user_agent, created_at, last_seen_at, idle_expires_at, absolute_expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(sha256(token), adminId, ip, String(userAgent).slice(0, 300), nowIso(), nowIso(), idle, absolute);
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [sha256(token), adminId, ip, String(userAgent).slice(0, 300), nowIso(), nowIso(), idle, absolute]
+  );
   return { token, expiresAt: absolute };
 }
 
 export function getSession(token) {
   if (!token) return null;
   const id = sha256(token);
-  const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+  const row = get('SELECT * FROM sessions WHERE id = ?', [id]);
   if (!row) return null;
   const now = Date.now();
-  if (new Date(row.idle_expires_at).getTime() <= now || new Date(row.absolute_expires_at).getTime() <= now) {
-    db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  if (
+    new Date(row.idle_expires_at).getTime() <= now ||
+    new Date(row.absolute_expires_at).getTime() <= now
+  ) {
+    run('DELETE FROM sessions WHERE id = ?', [id]);
     return null;
   }
-  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(row.admin_id);
+  const admin = get('SELECT * FROM admins WHERE id = ?', [row.admin_id]);
   if (!admin) {
-    db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+    run('DELETE FROM sessions WHERE id = ?', [id]);
     return null;
   }
-  db.prepare('UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id = ?').run(
+  run('UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id = ?', [
     nowIso(),
     new Date(now + SESSION_IDLE_MINUTES * 60_000).toISOString(),
     id
-  );
+  ]);
   return { admin, session: row };
 }
 
 export function destroySession(token) {
   if (!token) return;
-  db.prepare('DELETE FROM sessions WHERE id = ?').run(sha256(token));
+  run('DELETE FROM sessions WHERE id = ?', [sha256(token)]);
 }
 
 export function destroyAdminSessions(adminId) {
-  db.prepare('DELETE FROM sessions WHERE admin_id = ?').run(adminId);
+  run('DELETE FROM sessions WHERE admin_id = ?', [adminId]);
 }
 
 export function setSessionCookie(res, token, secure) {
@@ -268,27 +282,31 @@ export function sessionTokenFrom(req) {
  * Brute force protection
  * ------------------------------------------------------------------ */
 export function recordLoginAttempt(ip, kind, success) {
-  db.prepare('INSERT INTO login_attempts (ip, kind, success, ts) VALUES (?, ?, ?, ?)').run(
+  run('INSERT INTO login_attempts (ip, kind, success, ts) VALUES (?, ?, ?, ?)', [
     ip || 'unknown',
     kind,
     success ? 1 : 0,
     nowIso()
-  );
-  db.prepare("DELETE FROM login_attempts WHERE ts < ?").run(
+  ]);
+  run('DELETE FROM login_attempts WHERE ts < ?', [
     new Date(Date.now() - 86_400_000).toISOString()
-  );
+  ]);
 }
 
 export function loginLockStatus(ip) {
   const windowStart = new Date(Date.now() - LOGIN_WINDOW_MINUTES * 60_000).toISOString();
-  const row = db
-    .prepare(
-      'SELECT COUNT(*) AS failures, MAX(ts) AS last FROM login_attempts WHERE ip = ? AND success = 0 AND ts > ?'
-    )
-    .get(ip || 'unknown', windowStart);
-  const failures = row?.failures || 0;
+  const row = get(
+    'SELECT COUNT(*) AS failures, MAX(ts) AS last FROM login_attempts WHERE ip = ? AND success = 0 AND ts > ?',
+    [ip || 'unknown', windowStart]
+  );
+  const failures = Number(row?.failures || 0);
   if (failures < MAX_LOGIN_FAILURES) {
-    return { locked: false, failures, remaining: MAX_LOGIN_FAILURES - failures, retryAfterSeconds: 0 };
+    return {
+      locked: false,
+      failures,
+      remaining: MAX_LOGIN_FAILURES - failures,
+      retryAfterSeconds: 0
+    };
   }
   const last = row?.last ? new Date(row.last).getTime() : Date.now();
   const unlockAt = last + LOGIN_LOCK_MINUTES * 60_000;
@@ -297,7 +315,7 @@ export function loginLockStatus(ip) {
 }
 
 export function clearLoginAttempts(ip) {
-  db.prepare('DELETE FROM login_attempts WHERE ip = ?').run(ip || 'unknown');
+  run('DELETE FROM login_attempts WHERE ip = ?', [ip || 'unknown']);
 }
 
 export function logLogin(actor, action, detail, ip) {
