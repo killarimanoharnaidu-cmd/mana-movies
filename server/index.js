@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './db.js';
 import { DIST_DIR, HOST, PORT, POSTER_DIR, SESSION_COOKIE } from './config.js';
-import { seedIfEmpty } from './seed.js';
+import { seedIfEmpty, purgeDemoCatalogue } from './seed.js';
 import { ensureAdminAccount } from './security.js';
 import { vpnGuard } from './net.js';
 import publicRoutes from './public-routes.js';
@@ -111,14 +111,17 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: 'server_error', message: 'Something went wrong. Please retry.' });
 });
 
-/* Bootstrap: seed an original sample catalogue on a fresh database and make
-   sure the built-in administrator account exists. */
-const seedResult = seedIfEmpty();
+/* Bootstrap: clear any seeded demo catalogue and make sure the built-in
+   administrator account exists. Real movies uploaded by the administrator are
+   never touched. Set SEED_DEMO=true to insert the original sample catalogue. */
+const purgeResult = purgeDemoCatalogue();
+const seedResult = process.env.SEED_DEMO === 'true' ? seedIfEmpty() : { seeded: 0 };
 const account = ensureAdminAccount();
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`Mana Movies listening on http://${HOST}:${PORT}`);
   console.log(`Public portal: /  |  Private admin portal: /admin  (cookie: ${SESSION_COOKIE})`);
+  if (purgeResult.purged) console.log(`Removed ${purgeResult.purged} demo movies.`);
   if (seedResult.seeded) console.log(`Seeded ${seedResult.seeded} sample movies.`);
   console.log(
     `Administrator sign-in ready for user "${account.username}" (${
