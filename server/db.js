@@ -12,17 +12,9 @@ CREATE TABLE IF NOT EXISTS admins (
   updated_at    TEXT NOT NULL
 );
 
--- One-time administrator credential hand-off. The generated password is only
--- stored AES-256-GCM encrypted under the setup token, and the ciphertext is
--- destroyed as soon as the credential has been revealed once.
-CREATE TABLE IF NOT EXISTS admin_setup (
-  id                INTEGER PRIMARY KEY CHECK (id = 1),
-  token_hash        TEXT NOT NULL,
-  enc_credential    TEXT NOT NULL,
-  created_at        TEXT NOT NULL,
-  revealed_at       TEXT,
-  attempts          INTEGER NOT NULL DEFAULT 0
-);
+-- The one-time setup-token hand-off was removed in favour of a plain
+-- username + password sign-in, so the old table is dropped on boot.
+DROP TABLE IF EXISTS admin_setup;
 
 CREATE TABLE IF NOT EXISTS sessions (
   id                  TEXT PRIMARY KEY,

@@ -5,8 +5,8 @@ import { ADMIN_IP_ALLOWLIST, ADMIN_PASSWORD, ADMIN_USERNAME, SESSION_ABSOLUTE_HO
 import { clientIp, parseAllowlist } from './net.js';
 import { deletePoster, posterUpload, savePoster } from './upload.js';
 import {
+  accountStatus,
   clearLoginAttempts,
-  completeSetupWithOwnCredential,
   createSession,
   destroySession,
   generateAdminPassword,
@@ -14,11 +14,9 @@ import {
   hashPassword,
   loginLockStatus,
   recordLoginAttempt,
-  revealCredential,
   sessionTokenFrom,
   setSessionCookie,
   clearSessionCookie,
-  setupStatus,
   verifyPassword
 } from './security.js';
 import { generateTotpSecret, otpauthUri, verifyTotp } from './totp.js';
@@ -57,69 +55,8 @@ function networkInfo(req) {
 /* ------------------------------------------------------------------ *
  * Session / authentication
  * ------------------------------------------------------------------ */
-router.get('/setup/status', (req, res) => {
-  res.json({ ...setupStatus(), network: networkInfo(req) });
-});
-
-router.post('/setup/reveal', (req, res) => {
-  const ip = clientIp(req);
-  const lock = loginLockStatus(ip);
-  if (lock.locked) {
-    return res.status(429).json({
-      error: 'rate_limited',
-      message: `Too many attempts. Try again in ${Math.ceil(lock.retryAfterSeconds / 60)} minute(s).`,
-      retryAfterSeconds: lock.retryAfterSeconds
-    });
-  }
-  const result = revealCredential(String(req.body?.token ?? '').trim());
-  if (!result.ok) {
-    recordLoginAttempt(ip, 'setup', false);
-    audit(null, 'setup_failed', result.error, ip);
-    return res.status(result.error === 'too_many_attempts' ? 429 : 400).json({
-      error: result.error,
-      message: result.message
-    });
-  }
-  recordLoginAttempt(ip, 'setup', true);
-  audit(ADMIN_USERNAME, 'setup_completed', 'Administrator credential revealed once', ip);
-  res.json({
-    ok: true,
-    username: result.username,
-    password: result.password,
-    message: 'Credential released. Store it safely - it will not be shown again.'
-  });
-});
-
-router.post('/setup/claim', (req, res) => {
-  const ip = clientIp(req);
-  const lock = loginLockStatus(ip);
-  if (lock.locked) {
-    return res.status(429).json({
-      error: 'rate_limited',
-      message: `Too many attempts. Try again in ${Math.ceil(lock.retryAfterSeconds / 60)} minute(s).`,
-      retryAfterSeconds: lock.retryAfterSeconds
-    });
-  }
-  const result = completeSetupWithOwnCredential({
-    token: String(req.body?.token ?? '').trim(),
-    username: req.body?.username,
-    password: req.body?.password
-  });
-  if (!result.ok) {
-    recordLoginAttempt(ip, 'setup', false);
-    audit(null, 'setup_failed', result.error, ip);
-    return res.status(result.error === 'too_many_attempts' ? 429 : 400).json({
-      error: result.error,
-      message: result.message
-    });
-  }
-  recordLoginAttempt(ip, 'setup', true);
-  audit(result.username, 'setup_completed', 'Administrator chose their own username and password', ip);
-  res.json({
-    ok: true,
-    username: result.username,
-    message: 'Administrator account created. Sign in with your new credentials.'
-  });
+router.get('/network', (req, res) => {
+  res.json({ network: networkInfo(req), account: accountStatus() });
 });
 
 router.post('/login', (req, res) => {
@@ -133,14 +70,21 @@ router.post('/login', (req, res) => {
     });
   }
 
+  const username = String(req.body?.username ?? '').trim();
   const password = String(req.body?.password ?? '');
   const totp = String(req.body?.totp ?? '').trim();
-  const admin = get('SELECT * FROM admins ORDER BY id LIMIT 1');
+  const admin = username
+    ? get('SELECT * FROM admins WHERE username = ? COLLATE NOCASE', [username])
+    : null;
 
   if (!admin) {
-    return res.status(409).json({
-      error: 'not_configured',
-      message: 'Administrator account is not configured yet.'
+    recordLoginAttempt(ip, 'password', false);
+    audit(null, 'login_failed', 'Unknown administrator username', ip);
+    const after = loginLockStatus(ip);
+    return res.status(401).json({
+      error: 'invalid_credentials',
+      message: 'Incorrect username or password.',
+      remaining: after.remaining
     });
   }
 
@@ -150,7 +94,7 @@ router.post('/login', (req, res) => {
     const after = loginLockStatus(ip);
     return res.status(401).json({
       error: 'invalid_credentials',
-      message: 'Incorrect administrator password.',
+      message: 'Incorrect username or password.',
       remaining: after.remaining
     });
   }

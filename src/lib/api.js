@@ -63,11 +63,8 @@ export const publicApi = {
 };
 
 export const adminApi = {
-  setupStatus: () => getJSON('/api/admin/setup/status'),
-  revealCredential: (token) => sendJSON('/api/admin/setup/reveal', 'POST', { token }),
-  claimCredential: (token, username, password) =>
-    sendJSON('/api/admin/setup/claim', 'POST', { token, username, password }),
-  login: (password, totp) => sendJSON('/api/admin/login', 'POST', { password, totp }),
+  network: () => getJSON('/api/admin/network'),
+  login: (username, password, totp) => sendJSON('/api/admin/login', 'POST', { username, password, totp }),
   logout: () => sendJSON('/api/admin/logout', 'POST'),
   session: () => getJSON('/api/admin/session'),
   stats: () => getJSON('/api/admin/stats'),

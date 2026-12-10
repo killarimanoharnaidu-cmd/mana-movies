@@ -4,7 +4,7 @@ import path from 'node:path';
 import './db.js';
 import { DIST_DIR, HOST, PORT, POSTER_DIR, SESSION_COOKIE } from './config.js';
 import { seedIfEmpty } from './seed.js';
-import { ensureAdminCredentials } from './security.js';
+import { ensureAdminAccount } from './security.js';
 import { vpnGuard } from './net.js';
 import publicRoutes from './public-routes.js';
 import adminRoutes from './admin-routes.js';
@@ -112,27 +112,19 @@ app.use((error, req, res, next) => {
 });
 
 /* Bootstrap: seed an original sample catalogue on a fresh database and make
-   sure the one-time administrator credential process has been prepared. */
+   sure the built-in administrator account exists. */
 const seedResult = seedIfEmpty();
-const credential = ensureAdminCredentials({ baseUrl: process.env.PUBLIC_URL || '' });
+const account = ensureAdminAccount();
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`Mana Movies listening on http://${HOST}:${PORT}`);
   console.log(`Public portal: /  |  Private admin portal: /admin  (cookie: ${SESSION_COOKIE})`);
   if (seedResult.seeded) console.log(`Seeded ${seedResult.seeded} sample movies.`);
-  if (credential.source === 'environment') {
-    console.log(
-      `Administrator credential managed by ADMIN_PASSWORD for user "${credential.username}" (bcrypt hash only; plaintext never stored).`
-    );
-  }
-  if (credential.setupToken) {
-    console.log('\n================ ADMINISTRATOR ONE-TIME SETUP ================');
-    console.log(`Setup URL: ${credential.setupUrl || `/admin?setup=${credential.setupToken}`}`);
-    console.log(`Setup token: ${credential.setupToken}`);
-    console.log('Open the URL once to reveal the 1000-character password.');
-    console.log('The password is stored only as a bcrypt hash and is never sent to the browser.');
-    console.log('==============================================================\n');
-  }
+  console.log(
+    `Administrator sign-in ready for user "${account.username}" (${
+      account.source === 'environment' ? 'ADMIN_USERNAME/ADMIN_PASSWORD' : 'built-in account, bcrypt hash only'
+    }).`
+  );
 });
 
 const shutdown = () => {
