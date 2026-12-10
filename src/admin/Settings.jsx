@@ -110,7 +110,7 @@ export default function Settings() {
             <dt>Username</dt>
             <dd>{admin.username}</dd>
             <dt>Password</dt>
-            <dd>{security.passwordLength}-character generated password</dd>
+            <dd>Private — stored only as a bcrypt hash</dd>
             <dt>Hashing</dt>
             <dd>{security.passwordHashing}</dd>
             <dt>Two-factor</dt>

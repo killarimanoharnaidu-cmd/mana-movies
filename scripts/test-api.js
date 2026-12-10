@@ -3,7 +3,7 @@
  *
  * Boots the real Express server against a throwaway DATA_DIR and exercises the
  * full admin + public workflow over HTTP:
- *   credential setup -> login -> upload -> public visibility -> admin-only URL
+ *   username+password login -> upload -> public visibility -> admin-only URL
  *   -> case-insensitive search -> edit -> trash/restore -> permanent delete
  *   -> unauthenticated rejection -> VPN allowlist enforcement.
  *
@@ -42,19 +42,15 @@ function boot({ port, allowlist = '', env = {} }) {
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let log = '';
-    let token = null;
     let settled = false;
     const settle = () => {
       if (settled) return;
       settled = true;
-      resolve({ child, token, log: () => log });
+      resolve({ child, log: () => log });
     };
     const onData = (chunk) => {
       log += chunk.toString();
-      const match = log.match(/Paste:\s*([a-f0-9]{64})/);
-      if (match && !token) token = match[1];
-      // The banner only appears on a fresh database; an existing install just listens.
-      if (token || /listening on/i.test(log)) settle();
+      if (/listening on/i.test(log)) settle();
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', (chunk) => {
@@ -90,9 +86,19 @@ const cookieFrom = (res) => (res.headers.getSetCookie?.() || [res.headers.get('s
   .join('; ');
 
 async function main() {
-  const PORT = 3411;
-  const server = await boot({ port: PORT });
-  assert.ok(server.token, 'fresh database prints a one-time setup token');
+  const ADMIN_USERNAME = 'mana-movies';
+  const ADMIN_PASSWORD = 'TestAdmin!2026-verify';
+
+  // The committed built-in account must exist on a fresh database with no token hand-off.
+  const builtIn = await boot({ port: 3411 });
+  assert.ok(!/Paste:\s*[a-f0-9]{64}/.test(builtIn.log()), 'no setup token is printed on first boot');
+  const builtInStatus = await (await fetch(base(3411) + '/api/admin/network')).json();
+  assert.equal(builtInStatus.account.accountExists, true, 'built-in administrator exists');
+  assert.equal(builtInStatus.account.username, 'mana-movies', 'built-in username is mana-movies');
+  builtIn.child.kill();
+
+  const PORT = 3412;
+  const server = await boot({ port: PORT, env: { ADMIN_USERNAME, ADMIN_PASSWORD } });
   const API = `${base(PORT)}/api`;
   let cookie = '';
   const auth = () => ({ cookie, 'content-type': 'application/json' });
@@ -121,48 +127,38 @@ async function main() {
     assert.ok([200, 401, 403, 302].includes(deniedPage.status));
     ok('admin API rejects unauthenticated requests');
 
-    /* ---------- one-time credential setup ---------- */
-    const status = await (await fetch(`${API}/admin/setup/status`)).json();
-    assert.equal(status.setupRequired, true);
-    const badReveal = await fetch(`${API}/admin/setup/reveal`, {
+    /* ---------- administrator sign in ---------- */
+    const network = await (await fetch(API + '/admin/network')).json();
+    assert.equal(network.account.accountExists, true, 'administrator account is ready');
+    assert.equal(network.account.username, ADMIN_USERNAME);
+    const setupStatus = await fetch(API + '/admin/setup/status');
+    assert.equal(setupStatus.status, 404, 'setup-token endpoints are removed');
+    const setupClaim = await fetch(API + '/admin/setup/claim', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: 'deadbeef'.repeat(8) })
+      body: JSON.stringify({ token: 'x', username: 'y', password: 'z' })
     });
-    assert.equal(badReveal.status, 400);
-    const reveal = await fetch(`${API}/admin/setup/reveal`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: server.token })
-    });
-    assert.equal(reveal.status, 200);
-    const credential = await reveal.json();
-    assert.equal(credential.password.length, 1000, 'generated password is 1000 characters');
-    assert.match(credential.password, /[A-Z]/);
-    assert.match(credential.password, /[a-z]/);
-    assert.match(credential.password, /[0-9]/);
-    assert.match(credential.password, /[^A-Za-z0-9]/);
-    ok('1000-character credential revealed once via setup token');
-
-    const reReveal = await fetch(`${API}/admin/setup/reveal`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: server.token })
-    });
-    assert.ok(reReveal.status >= 400, 'setup token is single use');
-    ok('setup token cannot be reused');
+    assert.equal(setupClaim.status, 404, 'setup claim endpoint is removed');
+    ok('username + password account; setup-token endpoints removed');
 
     /* ---------- login ---------- */
     const badLogin = await fetch(`${API}/admin/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: 'wrong-password' })
+      body: JSON.stringify({ username: ADMIN_USERNAME, password: 'wrong-password' })
     });
     assert.equal(badLogin.status, 401);
+    const unknownUser = await fetch(API + '/admin/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'not-an-admin', password: ADMIN_PASSWORD })
+    });
+    assert.equal(unknownUser.status, 401, 'unknown username is rejected');
+    ok('unknown username and wrong password are rejected');
     const login = await fetch(`${API}/admin/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: credential.password })
+      body: JSON.stringify({ username: ADMIN_USERNAME, password: ADMIN_PASSWORD })
     });
     assert.equal(login.status, 200);
     cookie = cookieFrom(login);

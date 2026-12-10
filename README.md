@@ -23,7 +23,7 @@ Both portals are served by one Express server on `0.0.0.0:$PORT`, with the React
 * **Private movie URLs never appear** in public HTML, public JavaScript state or public API responses. The public API is served by `toPublicMovie()`, which whitelists fields and never selects the URL column.
 
 ### Admin portal (`/admin`)
-* One-time credential setup with a randomly generated **1000-character** password (uppercase, lowercase, digits, special characters).
+* Administrator sign in with a plain username + password (bcrypt cost 12 over a SHA-256 digest) — no setup token.
 * bcrypt password hashing (cost 12), optional TOTP two-factor authentication, login rate limiting and account lockout, idle + absolute session expiry, `HttpOnly`/`SameSite=Strict` cookies, and backend authorization on every admin route.
 * Dashboard: total / published / draft / trashed counts, movies by year, recently uploaded, recent activity log.
 * Add movie: poster upload with preview (JPG, JPEG, PNG, WebP), title, year, language, genre, description, private URL, publish or save as draft.
@@ -55,7 +55,7 @@ npm run build      # client bundle
 npm run test:api   # 16 end-to-end checks against a throwaway database
 ```
 
-`npm run test:api` boots the real server on a temporary `DATA_DIR` and verifies: public payloads contain no private URLs, admin routes reject unauthenticated callers, the 1000-character credential is revealed exactly once, login issues a session, upload + publish makes a movie public, search is case-insensitive, year categories are correct, the private URL is readable only by the admin, edit updates the public record, trash/restore works, permanent delete removes record + poster file + every listing, logout invalidates the session, and the VPN allowlist blocks admin routes while the public site stays open.
+`npm run test:api` boots the real server on a temporary `DATA_DIR` and verifies: public payloads contain no private URLs, admin routes reject unauthenticated callers, the username + password sign-in works, login issues a session, upload + publish makes a movie public, search is case-insensitive, year categories are correct, the private URL is readable only by the admin, edit updates the public record, trash/restore works, permanent delete removes record + poster file + every listing, logout invalidates the session, and the VPN allowlist blocks admin routes while the public site stays open.
 
 ---
 
@@ -83,39 +83,25 @@ the database, the browser or the logs.
 
 ### Setting your own credentials without Settings values
 
-You do not need any environment variable to choose your own administrator
-username and password. Open `/admin` on the running app, read the one-time setup
-token from the runtime logs, paste it into the setup panel and choose **Set my own
-username and password**. The claim is guarded by the same single-use token (five
-attempts, then the encrypted hand-off is destroyed), applies the same validation
-(3–32 character username, 12+ character password) and the same bcrypt cost 12 over
-a SHA-256 digest, and immediately becomes the only administrator account. The
-generated 1000-character password is not used in that case.
+The administrator account is built in: username **mana-movies** with the password the
+site owner chose. Sign in at `/admin` with that username and password — there is no setup
+token, no first-run claim step and no generated password to copy. `ADMIN_USERNAME` and
+`ADMIN_PASSWORD` override the built-in account when they are set.
+
 
 ---
 
-## Administrator credential setup (one time)
+## Administrator sign in
 
-1. Start the server. On first boot it creates the administrator account and prints a **one-time setup token**:
+1. Open `/admin`.
+2. Enter the administrator username (`mana-movies` unless `ADMIN_USERNAME` overrides it) and the password.
+3. Only a bcrypt hash (cost 12) over the SHA-256 digest of the password is stored — never the plaintext.
 
-   ```
-   === ADMINISTRATOR CREDENTIAL SETUP ===
-   Paste: <64-hex-token>
-   Open /admin and paste this token to reveal the password exactly once.
-   ```
-
-   On AppJet hosting, open the app's **runtime logs** to read this token (it is printed on first boot only).
-
-2. Open `/admin`, paste the token into the **One-time credential setup** panel, then either reveal the generated password or choose **Set my own username and password** to claim the account with credentials you pick.
-3. The generated 1000-character password is displayed **once**. Copy it into a password manager immediately — only its bcrypt hash is stored.
-
-Rotate the password at any time from the server console:
-
-```bash
-npm run admin:reset     # prints a new 1000-character password once, resets 2FA and all sessions
-```
-
-The database never stores the plaintext password, and the one-time hand-off record is AES-256-GCM encrypted under the setup token, which exists only in the server log.
+There is no setup token and no first-run claim step. The built-in account is created on
+first boot and is never overwritten once it exists, so a password changed in Admin →
+Settings stays in effect. Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` to manage the
+credential from the environment instead; the server adopts those values on boot and
+invalidates existing sessions.
 
 ---
 
