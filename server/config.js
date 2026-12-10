@@ -38,7 +38,7 @@ export const TRUST_PROXY = process.env.TRUST_PROXY ?? '1';
 export const ADMIN_IP_ALLOWLIST = process.env.ADMIN_IP_ALLOWLIST || '';
 
 export const POSTER_MAX_BYTES = 5 * 1024 * 1024;
-export const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
+export const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'mana-movies';
 
 /**
  * Optional fixed administrator password supplied through the environment.
