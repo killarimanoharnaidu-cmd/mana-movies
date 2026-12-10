@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import db, { buildSearchBlob } from './db.js';
+import { get, run, buildSearchBlob } from './db.js';
 import { POSTER_DIR } from './config.js';
 
 const escapeXml = (value) =>
@@ -250,7 +250,21 @@ export function seedIfEmpty() {
       created_at: created,
       updated_at: created
     };
-    insert.run({ ...movie, search_blob: buildSearchBlob(movie) });
+    run(insertSql, [
+      movie.id,
+      movie.title,
+      movie.release_year,
+      movie.language,
+      movie.genre,
+      movie.description,
+      movie.private_url,
+      movie.poster_file,
+      movie.poster_mime,
+      movie.status,
+      buildSearchBlob(movie),
+      movie.created_at,
+      movie.updated_at
+    ]);
     seeded += 1;
   });
 
