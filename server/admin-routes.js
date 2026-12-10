@@ -135,7 +135,7 @@ router.post('/login', (req, res) => {
 
   const password = String(req.body?.password ?? '');
   const totp = String(req.body?.totp ?? '').trim();
-  const admin = get('SELECT * FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const admin = get('SELECT * FROM admins ORDER BY id LIMIT 1');
 
   if (!admin) {
     return res.status(409).json({

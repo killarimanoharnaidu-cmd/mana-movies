@@ -120,25 +120,22 @@ function markSetupComplete(ts) {
  */
 function adoptEnvCredential() {
   const ts = nowIso();
-  const current = get('SELECT * FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const current = get('SELECT * FROM admins ORDER BY id LIMIT 1');
   const setup = get('SELECT revealed_at FROM admin_setup WHERE id = 1');
 
-  if (current && verifyPassword(ADMIN_PASSWORD, current.password_hash)) {
+  if (current && current.username === ADMIN_USERNAME && verifyPassword(ADMIN_PASSWORD, current.password_hash)) {
     if (!setup || !setup.revealed_at) markSetupComplete(ts);
     return { ready: true, setupPending: false, rotated: false, source: 'environment', username: ADMIN_USERNAME };
   }
 
   const passwordHash = hashPassword(ADMIN_PASSWORD);
-  const fallback = current ? null : get('SELECT * FROM admins ORDER BY id LIMIT 1');
   if (current) {
-    run('UPDATE admins SET password_hash = ?, updated_at = ? WHERE id = ?', [passwordHash, ts, current.id]);
-  } else if (fallback) {
-    // The configured username changed: keep the account id, adopt the new name.
+    // Adopt the configured name and password on the single administrator row.
     run('UPDATE admins SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?', [
       ADMIN_USERNAME,
       passwordHash,
       ts,
-      fallback.id
+      current.id
     ]);
   } else {
     run('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)', [
@@ -151,7 +148,7 @@ function adoptEnvCredential() {
   run('DELETE FROM admins WHERE username != ?', [ADMIN_USERNAME]);
   run('DELETE FROM sessions');
   markSetupComplete(ts);
-  return { ready: true, setupPending: false, rotated: Boolean(current || fallback), source: 'environment', username: ADMIN_USERNAME };
+  return { ready: true, setupPending: false, rotated: Boolean(current), source: 'environment', username: ADMIN_USERNAME };
 }
 
 /**
@@ -163,7 +160,7 @@ export function ensureAdminCredentials({ rotate = false, baseUrl = '' } = {}) {
   // An explicitly configured password always wins over the generated one.
   if (ADMIN_PASSWORD) return adoptEnvCredential();
 
-  const admin = get('SELECT * FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const admin = get('SELECT * FROM admins ORDER BY id LIMIT 1');
   const setup = get('SELECT * FROM admin_setup WHERE id = 1');
 
   if (admin && setup && setup.revealed_at && !rotate) {
@@ -206,7 +203,7 @@ export function ensureAdminCredentials({ rotate = false, baseUrl = '' } = {}) {
 }
 
 export function setupStatus() {
-  const admin = get('SELECT id FROM admins WHERE username = ?', [ADMIN_USERNAME]);
+  const admin = get('SELECT id FROM admins ORDER BY id LIMIT 1');
   const setup = get('SELECT revealed_at FROM admin_setup WHERE id = 1');
   return {
     accountExists: Boolean(admin),
